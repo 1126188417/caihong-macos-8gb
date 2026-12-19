@@ -1,0 +1,452 @@
+name: Caihong V21 isolated C entry
+"on":
+  workflow_dispatch:
+permissions: {}
+jobs:
+  handoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Cross-compile and test the diagnostic with synthetic data
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          trap 'echo "V21 stopped at shell line $LINENO" >> "$GITHUB_STEP_SUMMARY"' ERR
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang-18 llvm-18 python3-venv
+          /usr/bin/python3 -m venv env
+          echo 'unicorn==2.1.4 --hash=sha256:9d6e6dea140560de4ebd8446661f7ef84a357d428c14a3ef09dacd306ec8c239' > requirements.txt
+          env/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r requirements.txt
+          cat > probe.s <<'END_FILE'
+          // V21: V18 isolated fragment, temporary 256 KiB stack and a standalone C check.
+          // No original SecEntry, no platform init, no writes to exception controls.
+          .text
+          .balign 16
+          .Lhead:
+              b .Lcheck
+              nop
+              .quad 0
+              .quad 0x4800000
+              .quad 0,0,0,0
+              .ascii "ARM\x64"
+              .long 0
+          .Lcheck:
+              adr x4, .Lhead
+              mov x5, #0xa8000000
+              cmp x4, x5
+              b.ne .Llinux
+              mov x5, #0xac800000
+              cmp x0, x5
+              b.lo .Llinux
+              tst x0, #7
+              b.ne .Llinux
+              mov x5, #0xb6ff0000
+              movk x5, #0xf000
+              sub x6, x5, #40
+              cmp x0, x6
+              b.hi .Llinux
+              ldr w6, [x0]
+              rev w6, w6
+              mov w7, #0xd00d0000
+              movk w7, #0xfeed
+              cmp w6, w7
+              b.ne .Llinux
+              adr x8, .Lparams
+              ldr w6, [x0,#4]
+              rev w6, w6
+              ldr w7, [x8]
+              cmp w6, w7
+              b.ne .Llinux
+              cmp w6, #80
+              b.lo .Llinux
+              cmp w6, #512, lsl #12
+              b.hi .Llinux
+              add x9, x0, x6
+              cmp x9, x5
+              b.hi .Llinux
+              ldr w7, [x8,#4]
+              cmp w7, #40
+              b.lo .Llinux
+              tst w7, #3
+              b.ne .Llinux
+              add x10, x0, x7
+              add x11, x10, #32
+              cmp x11, x9
+              b.hi .Llinux
+              // Compare property type, length, name offset, value, NUL and padding.
+              add x8, x8, #8
+              mov x12, #8
+          .Lmatch:
+              ldr w13, [x10],#4
+              ldr w14, [x8],#4
+              cmp w13, w14
+              b.ne .Llinux
+              subs x12, x12, #1
+              b.ne .Lmatch
+
+              mov x15, x0
+              add x5, x4, #0x100, lsl #12
+              add x6, x5, #8, lsl #12
+              add x6, x6, #0xdb0
+              add x7, x6, #0xa8
+              ldr x11, [x7]
+              cmp x11, #0
+              b.ne .Llinux
+              adr x8, .Lsource
+              ldr w11, [x8]
+              str w11, [x5]
+              ldr w11, [x8,#4]
+              str w11, [x6]
+              ldr w11, [x8,#8]
+              str w11, [x6,#4]
+              ldr w11, [x8,#12]
+              str w11, [x6,#8]
+              ldr w11, [x8,#16]
+              str w11, [x6,#12]
+              ldr w11, [x8,#20]
+              str w11, [x6,#16]
+              dsb sy
+              add x9, x6, #16
+              dc cvac, x5
+              dc cvac, x6
+              dc cvac, x9
+              dsb sy
+              ic ivau, x5
+              ic ivau, x6
+              ic ivau, x9
+              dsb sy
+              isb
+          .org 0x188
+              // Compare each word in the executable copy against the independent constants.
+              adr x8, .Lexpected
+              ldr w11, [x5]
+              ldr w12, [x8]
+              cmp w11, w12
+              b.ne .Llinux
+              add x8, x8, #4
+              mov x9, x6
+              mov x13, #5
+          .Lverify:
+              ldr w11, [x9],#4
+              ldr w12, [x8],#4
+              cmp w11, w12
+              b.ne .Llinux
+              subs x13, x13, #1
+              b.ne .Lverify
+              mov x1, xzr
+              mov x2, xzr
+              mov x3, xzr
+              b .Lhead+0x100000
+          .org 0x200
+          .Lresume:
+              cmp x0, x15
+              b.ne .Llinux
+              cmp x1, x7
+              b.ne .Llinux
+              ldr x11, [x7]
+              cmp x11, x15
+              b.ne .Llinux
+              b .Lprepare
+          .org 0x228
+          .Llinux:
+              mov x1, xzr
+              mov x2, xzr
+              mov x3, xzr
+              b .Lhead+0xa00000
+          .org 0x280
+          .Lexpected:
+              .long 0x1400236c, 0x10000541, 0xf9000020, 0xd50b7a21, 0xd5033f9f
+              .long 0x14000000 | (((0x200-0x108dc0)/4) & 0x03ffffff)
+          .org 0x300
+          .Lparams:
+              .space 40
+          .org 0x340
+          .Lsource:
+              .space 24
+          .org 0x400
+          .Lprepare:
+              // x4 = checked Image base. Save the incoming SP without using it.
+              mov x11, sp
+              add x0, x4, #0x200, lsl #12
+              mov x1, #0x40000
+              // Equivalent to the six verified linked V5 words 0x8e30..0x8e47.
+              add x2, x0, x1
+              mov sp, x2
+              mov x3, xzr
+          .Lclear:
+              stp x3, x3, [x0], #16
+              cmp x0, x2
+              b.lt .Lclear
+              // Save all live caller state on the new stack. No secrets in the marker.
+              stp x11, x30, [sp,#-16]!
+              stp x15, x10, [sp,#-16]!
+              stp x7, x4, [sp,#-16]!
+          .org 0x430
+              mrs x2, CurrentEL
+              stp x2, xzr, [sp,#-16]!
+              ldr x0, [x7]
+              mov x1, x15
+              add x3, x4, #0x200, lsl #12
+              mov x4, sp
+              bl .Lcfunc
+              mov x13, x0
+              ldp x2, xzr, [sp],#16
+              ldp x7, x4, [sp],#16
+              ldp x15, x10, [sp],#16
+              ldp x11, x30, [sp],#16
+              mov sp, x11
+              mov x0, x15
+              ldr x9, [x7]
+              cmp x9, x15
+              b.ne .Llinux
+              add x5, x4, #0x200, lsl #12
+              ldur x6, [x5,#-8]
+              mov x9, #0x5321
+              cmp x6, x9
+              b.ne .Llinux
+              ldr x6, [x5]
+              cbnz x6, .Llinux
+              add x5, x5, #0x40, lsl #12
+              ldr x6, [x5]
+              mov x9, #0x6123
+              cmp x6, x9
+              b.ne .Llinux
+              cmp x2, #4
+              b.eq .Lel1
+              cmp x2, #8
+              b.ne .Llinux
+              mov x6, #0x5108
+              mov w12, #50
+              b .Lresult
+          .Lel1:
+              mov x6, #0x5104
+              mov w12, #49
+          .Lresult:
+              cmp x13, x6
+              b.ne .Llinux
+              // v11-d15e079a0c25 becomes v21-e15e079a0c25 or v21-e25e079a0c25
+              mov w13, #101
+              sturb w13, [x10,#-16]
+              sturb w12, [x10,#-15]
+              mov w13, #50
+              sturb w13, [x10,#-19]
+              dsb sy
+              b .Llinux
+          .org 0x800
+          .Lcfunc:
+          END_FILE
+          cat > probe.c <<'END_FILE'
+          /* Independent freestanding handoff test. No EDK2 drivers, no services or MMIO.
+           * The caller supplies the just-verified FDT twice, the EL and stack bounds.
+           * Only local volatile variables use the stack. Read two FDT header words. */
+          typedef unsigned long long U64;
+          typedef unsigned int U32;
+          __attribute__((noinline,used))
+          U64 CheckEntry(const volatile U32 *saved, const volatile U32 *fdt,
+                         U64 el, U64 low, U64 high) {
+              volatile U64 sample[2];
+              U64 here = (U64)&sample[0];
+              if (here < low || here + sizeof(sample) > high) return 0;
+              if (el != 4 && el != 8) return 0;
+              if (saved != fdt) return 0;
+              sample[0] = (U64)saved;
+              sample[1] = el;
+              if (sample[0] != (U64)fdt || sample[1] != el) return 0;
+              if (__builtin_bswap32(fdt[0]) != 0xd00dfeedU) return 0;
+              if (__builtin_bswap32(fdt[1]) != 149050U) return 0;
+              return 0x5100ULL + el;
+          }
+          END_FILE
+          cat > cases.py <<'END_FILE'
+          from pathlib import Path
+          import struct,hashlib,json
+          stub=Path(__file__).with_name('stub.bin').read_bytes()
+          code=Path(__file__).with_name('v21-c.bin').read_bytes()
+          template=stub+code
+          pin=hashlib.sha256(template).hexdigest()
+          assert len(stub)==2048 and hashlib.sha256(stub).hexdigest()=='e29470f57440356363d9bf820d1cf0dcd0539ec887d996225e756ab03f537d0b'
+          assert 4<=len(code)<=1024 and len(code)%4==0
+          A=0xa8000000
+          F=0xb6dfe000
+          R=0xb6fff000
+          L=149050
+          H=0xa00000
+          M=1<<20
+          T=A+M
+          E=T+0x8db0
+          G=T+0x8e58
+          expected=struct.pack('<6I',0x14000000+0x8db0//4,0x10000001+(0xa8//4)*32,0xf9000020,0xd50b7a21,0xd5033f9f,
+              0x14000000|(((A+0x200-(E+16))//4)&0x3ffffff))
+          assert template[0x280:0x298]==expected and template[0x340:0x358]==bytes(24)
+          targets=[T,E,E+4,E+8,E+12,E+16]
+          P=0x138
+          LO=A+2*M
+          HI=LO+0x40000
+          magic=0xd00dfeed
+          prop=struct.pack('>III',3,17,0x543)+b'v11-0123456789ab'+bytes(4)
+          assert len(prop)==32
+          def test(run):
+              good=bad=0
+              for label,ok,changes in [
+                  ('typical',True,{}),('lower',True,dict(f=0xac800000)),
+                  ('upper',True,dict(f=(R-L)&~7)),('last-byte',True,dict(off=(L-32)&~3)),
+                  ('unaligned-pc',False,dict(pc=A+4096)),('other-pc',False,dict(pc=A+H)),
+                  ('low-pc',False,dict(pc=A-H)),('under-extended-window',False,dict(f=0xac000000)),('zero-x0',False,dict(f=0)),
+                  ('in-kernel',False,dict(f=A+H+0x1000)),('unaligned',False,dict(f=F+1)),
+                  ('inside-rd',False,dict(f=R)),('wrap',False,dict(f=2**64-8)),
+                  ('past-rd',False,dict(f=R-4096)),('wrong-magic',False,dict(m=1)),
+                  ('changed-size',False,dict(sz=L+8)),('tiny',False,dict(sz=64,want=64)),
+                  ('huge',False,dict(sz=H+1,want=H+1)),('offset-header',False,dict(off=12)),
+                  ('offset-odd',False,dict(off=P+1)),('offset-large',False,dict(off=0xffffffff)),
+                  ('offset-late',False,dict(off=L-30)),('tag-differs',False,dict(diff=15)),
+                  ('property-differs',False,dict(diff=3)),('pad-differs',False,dict(diff=31))]:
+                  opts=dict(pc=A,f=F,m=magic,sz=L,want=L,off=P,diff=None)
+                  opts.update(changes)
+                  pc,f,m,sz,want,off,diff=opts.values()
+                  src=bytearray(template)
+                  struct.pack_into('<II',src,0x300,want,off)
+                  src[0x308:0x328]=prop
+                  src[0x340:0x358]=expected
+                  dt=bytearray(L)
+                  struct.pack_into('>II',dt,0,m,sz)
+                  if 40<=off<=L-32:dt[off:off+32]=prop
+                  if diff!=None:dt[off+diff]^=1
+                  for el in ([4,8] if ok else [4]):
+                      writes=run(pc,f,bytes(src),bytes(dt),ok,el)
+                      expected_writes=[(f+off+16,1,101),(f+off+17,1,48+el//4),(f+off+13,1,50)]
+                      assert writes==(expected_writes if ok else []),(label,writes)
+                  good+=int(ok);bad+=int(not ok)
+                  if label=='typical':
+                      faults=[*range(6),'dirty_slot','lost_slot','wrong_x1','low','high','c_fdt','c_saved','c_size','c_result']
+                      for fail in faults:
+                          assert run(pc,f,bytes(src),bytes(dt),True,4,fail)==[],fail
+                      for unexpected in (0,12):
+                          assert run(pc,f,bytes(src),bytes(dt),True,unexpected)==[]
+              assert good==4 and bad==21
+              print(json.dumps(dict(tag_changed=good*2,guard_rejections=bad,faults_without_pass=len(faults)+2,
+                  stack_bytes=HI-LO,el_inputs="EL1, EL2 simulated",sp_lr_restored=True,all_reach_linux_entry=True,
+                  x0_preserved=True,x1_x2_x3_zero=True,template_sha256=pin,
+                  c_bytes=len(code),c_sha256=hashlib.sha256(code).hexdigest(),
+                  original_sec_c=False,platform_init=False,hardware_tested=False,device_image=False),indent=2))
+          END_FILE
+          cat > emu.py <<'END_FILE'
+          from cases import *
+          from unicorn import Uc,UC_ARCH_ARM64,UC_MODE_ARM,UC_PROT_READ,UC_PROT_EXEC,UC_PROT_WRITE,UC_HOOK_MEM_WRITE,UC_HOOK_CODE
+          from unicorn.arm64_const import UC_ARM64_REG_PC,UC_ARM64_REG_SP,UC_ARM64_REG_X30,UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2,UC_ARM64_REG_X3,UC_ARM64_REG_X4
+          regs=[UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2,UC_ARM64_REG_X3,UC_ARM64_REG_X4]
+          def run(pc,f,src,dt,valid,el,fail=None):
+              u=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
+              u.mem_map(pc,4096,UC_PROT_READ|UC_PROT_EXEC)
+              u.mem_write(pc,src)
+              u.mem_map(pc+H,4096,UC_PROT_READ|UC_PROT_EXEC)
+              if valid:
+                  for p in (T,E&~4095):u.mem_map(p,4096,UC_PROT_READ|UC_PROT_WRITE|UC_PROT_EXEC)
+                  if fail=='dirty_slot':u.mem_write(G,b'\x01')
+                  u.mem_map(LO-4096,HI-LO+8192,UC_PROT_READ|UC_PROT_WRITE)
+                  u.mem_write(LO-8,struct.pack('<Q',0x5321)+b'\xa5'*(HI-LO)+struct.pack('<Q',0x6123))
+              if 0xac800000<=f<=R-40 and f%8==0:
+                  page=f&~4095
+                  u.mem_map(page,((f-page+len(dt)+4095)//4096)*4096,UC_PROT_READ|UC_PROT_WRITE)
+                  u.mem_write(f,dt)
+              writes=[];scratch=[];executed=[];cstores=[]
+              def record(uc,access,address,size,value,opaque):
+                  if valid and address in targets+[G]:scratch.append((address,size,value))
+                  elif valid and LO<=address and address+size<=HI:
+                      if uc.reg_read(UC_ARM64_REG_PC)>=pc+0x800:
+                          assert HI-4096<=address and address+size<=HI-64
+                          cstores.append(address)
+                  else:
+                      assert f<=address<=f+len(dt)-size,(hex(address),fail)
+                      writes.append((address,size,value))
+              def trace(uc,address,size,opaque):
+                  assert address in targets
+                  executed.append(address)
+              u.hook_add(UC_HOOK_MEM_WRITE,record)
+              if valid:u.hook_add(UC_HOOK_CODE,trace,begin=T,end=G+8)
+              for k,v in zip(regs,[f,1,2,3,4]):u.reg_write(k,v)
+              oldsp=0x88000700;oldlr=0x8999abc0
+              u.reg_write(UC_ARM64_REG_SP,oldsp)
+              u.reg_write(UC_ARM64_REG_X30,oldlr)
+              def execute(a,b):
+                  u.emu_start(a,b,count=60000)
+                  assert u.reg_read(UC_ARM64_REG_PC)==b,(fail,hex(a),hex(u.reg_read(UC_ARM64_REG_PC)),hex(b))
+              begin=pc
+              copied=valid and fail!='dirty_slot'
+              entered=copied and not isinstance(fail,int)
+              called=entered and fail not in ('lost_slot','wrong_x1')
+              if copied:
+                  execute(pc,pc+0x188)
+                  assert u.mem_read(T,4)+u.mem_read(E,20)==expected
+                  begin=pc+0x188
+                  if isinstance(fail,int):
+                      u.mem_write(targets[fail],bytes([expected[4*fail]^1]))
+                  else:
+                      execute(begin,pc+0x200)
+                      assert u.reg_read(regs[1])==G and u.mem_read(G,8)==struct.pack('<Q',f)
+                      assert u.reg_read(regs[0])==f
+                      if fail=='lost_slot':u.mem_write(G,bytes(8))
+                      if fail=='wrong_x1':u.reg_write(regs[1],0)
+                      begin=pc+0x200
+              if called:
+                  execute(begin,pc+0x430)
+                  assert u.reg_read(UC_ARM64_REG_SP)==HI-48 and not any(u.mem_read(LO,HI-48-LO))
+                  assert u.mem_read(pc+0x430,4)==struct.pack('<I',0xd5384242)
+                  # Model the value of CurrentEL. No claim that a tablet register was read.
+                  u.reg_write(regs[2],el)
+                  execute(pc+0x434,pc+0x800)
+                  assert [u.reg_read(k) for k in regs]==[f,f,el,LO,HI-64]
+                  assert u.reg_read(UC_ARM64_REG_SP)==HI-64
+                  if fail=='c_fdt':u.mem_write(f,bytes(4))
+                  if fail=='c_size':u.mem_write(f+4,bytes(4))
+                  if fail=='c_saved':u.reg_write(regs[0],0)
+                  execute(pc+0x800,pc+0x44c)
+                  want=0 if el not in (4,8) or fail in ('c_fdt','c_saved','c_size') else 0x5100+el
+                  assert u.reg_read(regs[0])==want and u.reg_read(UC_ARM64_REG_SP)==HI-64
+                  assert not want or cstores
+                  if fail=='low':u.mem_write(LO-8,bytes(8))
+                  if fail=='high':u.mem_write(HI,bytes(8))
+                  if fail=='c_result':u.reg_write(regs[0],0)
+                  begin=pc+0x44c
+              execute(begin,pc+H)
+              assert [u.reg_read(k) for k in regs[:4]]==[f,0,0,0]
+              assert u.reg_read(UC_ARM64_REG_SP)==oldsp and u.reg_read(UC_ARM64_REG_X30)==oldlr
+              assert executed==(targets if entered else [])
+              want=[(p,4,w) for p,w in zip(targets,struct.unpack('<6I',expected))] if copied else []
+              assert scratch==want+([(G,8,f)] if entered else []),(scratch,fail)
+              return writes
+          test(run)
+          END_FILE
+          clang-18 --target=aarch64-none-elf -c probe.s -o stub.o
+          clang-18 --target=aarch64-none-elf -mcpu=generic -mgeneral-regs-only -mstrict-align -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -Oz -Wall -Wextra -Werror -c probe.c -o check.o
+          for obj in stub.o check.o; do
+            test -z "$(llvm-nm-18 -u "$obj")"
+            llvm-readelf-18 --relocations "$obj" > "$obj.relocations"
+            if grep -q R_AARCH64 "$obj.relocations"; then echo "unresolved relocation"; exit 1; fi
+          done
+          llvm-nm-18 -n check.o | grep -E '^0+ T CheckEntry$'
+          llvm-objcopy-18 -O binary -j .text stub.o stub.bin
+          llvm-objcopy-18 -O binary -j .text check.o v21-c.bin
+          llvm-objdump-18 -d --no-show-raw-insn check.o | tee disasm.txt
+          if grep -Eiq '[[:space:]](mrs|msr|smc|hvc|svc|br|blr|bl|sys|dc|ic|tlbi|eret|wfi|wfe|brk)[[:space:]]' disasm.txt; then exit 1; fi
+          env/bin/python emu.py | tee summary.json
+          hash=$(sha256sum v21-c.bin | cut -d' ' -f1)
+          cp v21-c.bin "$RUNNER_TEMP/v21-c.bin"
+          {
+            echo '### V21 PASS - isolated stack and C entry'
+            echo 'CurrentEL inputs are simulated. The actual C machine code ran in Unicorn. No device image or UEFI hardware initialization.'
+            echo '~~~~json'
+            cat summary.json
+            echo '~~~~'
+            echo 'Keep caihong-v21-code.zip intact in the same Downloads directory as caihong-v21.py.'
+            echo '~~~~bash'
+            echo "python3 -I caihong-v21.py --sha256 $hash"
+            echo '~~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save only tested C code
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: caihong-v21-code
+          path: ${{ runner.temp }}/v21-c.bin
+          if-no-files-found: error
+          retention-days: 7

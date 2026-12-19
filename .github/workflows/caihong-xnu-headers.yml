@@ -148,6 +148,30 @@ jobs:
                   require(len({(package/w/'trusted-key.bin').read_bytes() for w in windows})==1,'different public keys')
               return checked
 
+          def select_link_profile(ctx):
+              # Build the board's existing verified storage library for symbol resolution.
+              # No direct UFS boot, display payload, automatic storage start or trust changes.
+              cfg=ctx.need_config()
+              require(cfg.get('XNU_NATIVE_LEGACY_DISPLAY') is False,'unexpected display selection')
+              require(not any(cfg.get(k) for k in ('XNU_NATIVE_UFS','XNU_OWNER_DATA_MOUNT','XNU_OWNER_ROOT_TRUST','XNU_VERIFIED_ROOT_PROBE')),'unexpected storage profile')
+              linker=cfg['XNU_EXTRA_LD_ARCHIVES']
+              require('libPadKernelSupport.a' in linker and 'ShengSourceStorage' not in linker,'unexpected archive config')
+              require('XNU_SOURCE_STORAGE' not in cfg['XNU_EXTRA_CFLAGS'],'unexpected storage startup macro')
+              extra=linker+' -Wl,-force_load,{tree}/build/sheng-source-storage/libShengSourceStorage.a'
+              # Use the upstream standalone component recipe instead of the optional
+              # display bundle, which requires an independent graphics SDK and system inputs.
+              spec=ctx.board['kernel']
+              key='AppleKeyStoreState'
+              display='build_pad_display.py'
+              require(spec['embedded_components'].get(key)==display and spec['archives'].count(display)==1,'unexpected display recipe')
+              del spec['embedded_components'][key]
+              spec['archives'][spec['archives'].index(display)]='component:'+key
+              updated=ctx.config_path.read_text()+'\nCONFIG_XNU_SOURCE_STORAGE=y\nCONFIG_XNU_OWNER_ROOT_AUDIT=y\nCONFIG_XNU_EXTRA_LD_ARCHIVES='+json.dumps(extra)+'\n'
+              ctx.config_path.write_text(updated)
+              new=ctx.need_config()
+              require({k for k in set(cfg)|set(new) if cfg.get(k)!=new.get(k)}=={'XNU_EXTRA_LD_ARCHIVES','XNU_SOURCE_STORAGE','XNU_OWNER_ROOT_AUDIT'},'unexpected config difference')
+              require(not new.get('XNU_OWNER_ROOT_TRUST') and not new.get('XNU_NATIVE_UFS') and not new.get('XNU_OWNER_DATA_MOUNT'),'unsafe config change')
+              note('- Link source storage and compile audit fields. Direct UFS, Data mount, and trust override remain off.')
           def stage_headers(ctx, package, vr, flags):
               build=ctx.tree/'build'
               dest=build/'verified-root-26C5035r'
@@ -194,6 +218,7 @@ jobs:
               ctx.refuse_example()
               cfg=ctx.need_config()
               require(ctx.board['arch']['page_size']==16384 and cfg.get('XNU_NATIVE_UFS') is False and not cfg.get('XNU_OWNER_DATA_MOUNT'),'unexpected board profile')
+              select_link_profile(ctx)
               payload.check_data_input(ctx,None)
               note('### Caihong — compile only, shared baseline, no device image')
               stage='fetch and assemble'
@@ -237,9 +262,9 @@ jobs:
                       with f.open(errors='replace') as stream:
                           matches=[]
                           for line in stream:
-                              if re.search(r'error:|fatal:|not found|no such file|missing|failed|undefined symbols',line,re.I):
+                              if re.search(r'error:|fatal:|not found|no such file|missing|failed|undefined symbols|referenced from:|ld: (symbol|library)',line,re.I):
                                   matches.append(safe(line.strip()))
-                              if len(matches)==4: break
+                              if len(matches)==10: break
                       if not matches and f.stat().st_size:
                           matches=[safe(x.strip()) for x in f.read_text(errors='replace').splitlines()[-3:]]
                       if matches: note('    '+f.name+'\n    '+'\n    '.join(matches))

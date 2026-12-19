@@ -1,0 +1,233 @@
+name: Caihong 8GB UEFI v5 audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Compile offline RAM disk firmware and check FV
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C.UTF-8
+          stage=setup
+          trap 'rc=$?; if ((rc)); then echo "::error::Failed at $stage (exit $rc)"; echo "### Failed at $stage" >> "$GITHUB_STEP_SUMMARY"; if test -f "$RUNNER_TEMP/caihong.log"; then { echo "First errors and last log lines"; echo "~~~~"; grep -i -m 5 -B 2 -A 5 -E "error [0-9a-f]{4}:|fatal error:|error:|undefined symbol|exception|traceback" "$RUNNER_TEMP/caihong.log" | cut -c1-620 || true; tail -35 "$RUNNER_TEMP/caihong.log" | cut -c1-450; echo "~~~~"; } >> "$GITHUB_STEP_SUMMARY"; fi; fi' EXIT
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential uuid-dev acpica-tools nasm patch clang-18 lld-18 llvm-18 llvm-18-tools python3-yaml python3-packaging python3-setuptools
+          export CLANG_BIN=/usr/lib/llvm-18/bin/
+          export PATH="$CLANG_BIN:$PATH"
+          for t in clang lld-link llvm-lib llvm-rc; do test -x "$CLANG_BIN$t"; done
+          clang --version
+          stage=fetch
+          root=$(mktemp -d "$RUNNER_TEMP/caihong.XXXXXX")
+          cd "$root"
+          fetch_source() {
+            local repo="$1" dir="$2" sha="$3"
+            echo "Fetching $repo $sha"
+            git init -q "$dir"
+            git -C "$dir" fetch --quiet --depth=1 --no-tags "https://github.com/$repo.git" "$sha"
+            git -C "$dir" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
+          }
+          fetch_source breezeczz/UniXNU-caihong board d6e55af82d1837190fa1b8ce22e22ba328f6c66d
+          fetch_source UniXNU/UniXNU unixnu 429d337ca53c8f88759710c4daf35bd6ff502f5f
+          fetch_source UniXNU/DarwinBoot loader 5243c68ec332a227fe3680cd5da6d5a0e127035c
+          fetch_source Project-Silicium/Mu-Silicium mu fb4efb37b4ac289ce83ad94c7acb73defb87955c
+          fetch_source microsoft/mu_basecore tools cfb93724a06ff86ff5ba971413368a7809ee42a5
+          test "$(git -C unixnu rev-parse HEAD:drivers/DarwinBoot)" = "$(git -C loader rev-parse HEAD)"
+          test "$(git -C mu rev-parse HEAD:Mu_Basecore)" = 64f478939955e45faa632c160ae2a75a5ff7ef7f
+          stage=submodules
+          git -C mu submodule update --init --depth 1 --jobs 3 Common/Mu Common/Mu_OEM_Sample Mu_Basecore
+          # Source submodules pinned by Mu_Basecore itself, not the separate host tools checkout.
+          core=mu/Mu_Basecore
+          deps=(
+            MdePkg/Library/MipiSysTLib/mipisyst
+            SecurityPkg/DeviceSecurity/SpdmLib/libspdm
+            MdePkg/Library/BaseFdtLib/libfdt
+            MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+          )
+          git -C "$core" submodule update --init --depth 1 --jobs 4 -- "${deps[@]}"
+          git -C tools submodule update --init --depth 1 BaseTools/Source/C/BrotliCompress/brotli
+          stage=dependency-check
+          for dep in "${deps[@]}"; do
+            want=$(git -C "$core" rev-parse "HEAD:$dep")
+            got=$(git -C "$core/$dep" rev-parse HEAD)
+            if [[ "$got" != "$want" ]]; then
+              echo "::error::Wrong commit for $dep" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Pinned $dep $got"
+          done
+          missing=0
+          for file in "${deps[0]}/library/include/mipi_syst.h.in" "${deps[1]}/include/library" "${deps[2]}/libfdt/libfdt.h" "${deps[3]}/c/include/brotli"; do
+            if [[ ! -e "$core/$file" ]]; then
+              echo "::error::Missing $core/$file" | tee -a "$GITHUB_STEP_SUMMARY"
+              missing=1
+            fi
+          done
+          test "$missing" = 0
+          echo "Mu_Basecore dependencies verified (MIPI Sys-T, libspdm, libfdt, Brotli)." >> "$GITHUB_STEP_SUMMARY"
+          stage=source-overlay
+          echo 'Preparing an isolated RAM-disk compilation. No stock inputs, boot image or device access.'
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import re,hashlib,subprocess,shutil,tomllib
+          hashes={'firmware/Platforms/OnePlus/caihongPkg/Library/MemoryMapLib/MemoryMapLib.c': '9ceefa772f797d879d2fa6afa95c147c07995a6b00ac832272139304083ed872', 'firmware/Platforms/OnePlus/caihongPkg/caihong.dsc': 'd9ccadbfbee666dcda401a06e9cc66ea0e522d94dcea19d167eedcf81015baba', 'board.toml': 'dd925e334675de0d1c79b17abc7cf7ec88b00871cb9c8a6810ba09be65d267b6', 'dts/opd2404.dts': 'f2aacd5439bd6a3ab2fb6b7c9dc77a9ce5d3597223e5fa68b993614b954ddaa3'}
+          for name,want in hashes.items():
+              assert hashlib.sha256((Path('board')/name).read_bytes()).hexdigest()==want,name
+          diff='--- a/firmware/Platforms/OnePlus/caihongPkg/Library/MemoryMapLib/MemoryMapLib.c\n+++ b/firmware/Platforms/OnePlus/caihongPkg/Library/MemoryMapLib/MemoryMapLib.c\n@@ -1,3 +1,6 @@\n+#if !defined(CAIHONG_8G_OFFLINE_TEST) || CAIHONG_8G_OFFLINE_TEST != 1\n+#error "8GB offline experiment only. No device firmware build."\n+#endif\n #include <Library/MemoryMapLib.h>\n \n STATIC\n@@ -65,7 +68,8 @@\n   {"PadReserved14",         0xA4F00000, 0x8000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},\n \n #ifdef PAD_CAPTURED_RAM_BANK\n-  // Stock usable banks after subtracting fixed FDT reservations and all regions above.\n+  // Offline: retain only upstream PadRam entries covered by this Arch map.\n+  // 06 is reserved. 12 is beyond the observed high bank. Do not expand 09/10.\n   // Round boundaries inward to the native XNU page granule.\n   {"PadRam00",           0x081CF8000, 0x000008000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam01",           0x081F20000, 0x000580000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n@@ -73,13 +77,11 @@\n   {"PadRam03",           0x0A3180000, 0x001D80000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam04",           0x0A4F08000, 0x0011F8000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam05",           0x0D3A00000, 0x001420000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n-  {"PadRam06",           0x0D7C00000, 0x000400000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam07",           0x0FC800000, 0x003000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam08",           0x0FFE00000, 0x000200000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam09",           0x880000000, 0x02F700000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam10",           0x8B0000000, 0x005F00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam11",           0x8C0000000, 0x140000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n-  {"PadRam12",           0xA00000000, 0x200000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n #endif\n \n   // Other Memory Regions\n--- a/firmware/Platforms/OnePlus/caihongPkg/caihong.dsc\n+++ b/firmware/Platforms/OnePlus/caihongPkg/caihong.dsc\n@@ -20,7 +20,7 @@\n   PLATFORM_GUID                  = 3E5A7C91-8B2D-4F46-9A15-C7D0E62F4B83\n   PLATFORM_VERSION               = 0.1\n   DSC_SPECIFICATION              = 0x00010005\n-  DEFINE PAD_PROBE_RESET         = 0\n+  DEFINE PAD_PROBE_RESET         = 1\n   DEFINE PAD_PROBE_HARDWARE_WATCHDOG = 0\n   DEFINE PAD_PROBE_HANDOFF_WATCHDOG = 0\n   DEFINE PAD_PROBE_EXCEPTION_RESET = 0\n@@ -44,7 +44,7 @@\n   DEFINE PAD_PROBE_XNU_PAGES      = 0\n   DEFINE PAD_PROBE_USB_LOG       = 0\n   DEFINE PAD_PROBE_OUTPUT        = Build/caihongProbePkg\n-  DEFINE PAD_RAMDISK_ONLY        = 0\n+  DEFINE PAD_RAMDISK_ONLY        = 1\n   DEFINE PAD_CHARGER_ADSP        = 0\n   DEFINE PAD_UFS_BOOT            = 0\n   DEFINE PAD_UFS_STOCK_HEAP       = 0\n--- a/board.toml\n+++ b/board.toml\n@@ -86,7 +86,8 @@\n [payload.adt]\n chip_id = "6050"\n unique_chip_id = "required"\n-owned_memory_size = "0x200000000"\n+# Offline 4 GiB test window only. Storage and kernel settings remain unqualified.\n+owned_memory_size = "0x100000000"\n owned_memory_outside_ranges = 64\n \n [adt.root.string]\n--- a/dts/opd2404.dts\n+++ b/dts/opd2404.dts\n@@ -15,9 +15,9 @@\n     };\n \n     // Primary contiguous window. DarwinBoot also lists the free ranges outside it.\n-    memory@a00000000 {\n+    memory@900000000 {\n         device_type = "memory";\n-        reg = <0xa 0x0 0x2 0x0>;\n+        reg = <0x9 0x0 0x1 0x0>;\n     };\n };\n \n'
+          subprocess.run(['git','apply','--whitespace=error','-'],input=diff.encode(),cwd='board',check=True)
+          b=Path('board/firmware')
+          m=Path('mu')
+          pkg=b/'Platforms/OnePlus/caihongPkg'
+          dsc=pkg/'caihong.dsc'
+          src=dsc.read_text()
+          defs=dict(re.findall(r'DEFINE\s+(PAD_\w+)\s*=\s*(\d+)',src))
+          for key in ['PAD_PROBE_RESET','PAD_RAMDISK_ONLY']:
+              assert defs[key]=='1',key
+          for key in ['PAD_PROBE_USB_LOG','PAD_UFS_BOOT','PAD_PROBE_UFS_READ','PAD_PROBE_UFS_EARLY','PAD_PROBE_UFS_GOP','PAD_PROBE_UFS_FAT','PAD_LATE_NATIVE_DISPLAY','PAD_NATIVE_DISPLAY']:
+              assert defs[key]=='0',key
+          assert src.count('-DPAD_CAPTURED_RAM_BANK=1')==1
+          dsc.write_text(src.replace('-DPAD_CAPTURED_RAM_BANK=1','-DPAD_CAPTURED_RAM_BANK=1 -DCAIHONG_8G_OFFLINE_TEST=1'))
+          mem=(pkg/'Library/MemoryMapLib/MemoryMapLib.c').read_text()
+          assert 'PadRam06' not in mem and 'PadRam12' not in mem and 'CAIHONG_8G_OFFLINE_TEST' in mem
+          assert len(re.findall(r'"PadRam\d+"',mem))==11
+          assert tomllib.loads((b/'Resources/Configs/caihong.toml').read_text())['uefi_fd']==dict(base=0xa7100000,size=0x400000)
+          for directory in ['Platforms','Resources']:
+              shutil.copytree(b/directory,m/directory,dirs_exist_ok=True)
+          db=m/'BoardDarwinBoot'
+          shutil.copytree('loader/DarwinBootPkg',db/'DarwinBootPkg')
+          for part in ['dxe-console','opd2404-window','opd2404-log','opd2404-handoff','opd2404-watchdog','opd2404-ram-aperture','opd2404-display-watchdog']:
+              p=b/'patches'/('darwinboot-'+part+'.patch')
+              subprocess.run(['patch','--batch','--forward','--fuzz=0','-p1','-i',str(p.resolve())],cwd=db,check=True)
+          shutil.copy2(pkg/'Include/PadHandoffWatchdog.h',db/'DarwinBootPkg/Driver')
+          for rel in ['Sec/AArch64/ModuleEntryPoint.S','Sec/Sec.c','Sec/Sec.inf','SiliciumPkg.dec']:
+              p=m/'Silicon/Silicium/SiliciumPkg'/rel
+              p.write_bytes(p.read_bytes().replace(b'\r\n',b'\n'))
+          for filename in ['mu-entry-fdt.patch','bootshim-image-size.patch']:
+              subprocess.run(['git','apply',str((b/'patches'/filename).resolve())],cwd=m,check=True)
+          print('8GB overlay, seven loader patches and two Mu patches applied')
+          PY
+          stage=BaseTools
+          export WORKSPACE="$root/mu" EDK_TOOLS_PATH="$root/tools/BaseTools" CONF_PATH="$root/Conf" PYTHON_COMMAND=python3
+          export PACKAGES_PATH="$WORKSPACE:$WORKSPACE/Platforms/OnePlus:$WORKSPACE/Common/Mu:$WORKSPACE/Common/Mu_OEM_Sample:$WORKSPACE/Mu_Basecore:$WORKSPACE/Silicon/Qualcomm:$WORKSPACE/Silicon/Silicium:$root/unixnu/package:$WORKSPACE/BoardDarwinBoot:$root/tools"
+          export PATH="$EDK_TOOLS_PATH/BinWrappers/PosixLike:$EDK_TOOLS_PATH/Source/C/bin:$PATH"
+          export SOURCE_DATE_EPOCH="$(git -C mu log -1 --format=%ct)"
+          mkdir "$CONF_PATH"
+          for name in target tools_def build_rule; do cp "$EDK_TOOLS_PATH/Conf/$name.template" "$CONF_PATH/$name.txt"; done
+          log="$RUNNER_TEMP/caihong.log"
+          make -C "$EDK_TOOLS_PATH/Source/C" -j2 >"$log" 2>&1 || { tail -60 "$log"; exit 1; }
+          stage=EDK-II
+          cd "$WORKSPACE"
+          echo 'Building caihong RELEASE AARCH64 RAM-disk probe'
+          build -p Platforms/OnePlus/caihongPkg/caihong.dsc -a AARCH64 -b RELEASE -t CLANGPDB -n 2 -D FD_BASE=0xa7100000 -D FD_SIZE=0x400000 -D FD_BLOCKS=1024 -D DEVICE_MODEL=0 -D ENABLE_SECUREBOOT=0 -D PAD_RAMDISK_ONLY=1 -D PAD_PROBE_RESET=1 -D PAD_UFS_BOOT=0 >"$log" 2>&1 || { grep -iE 'error|fatal|failed' "$log" | head -25 || true; tail -50 "$log"; exit 1; }
+          stage=BootShim
+          clang --target=aarch64-none-elf -c -DFD_BASE=0xA7100000 -DFD_SIZE=0x400000 -DREQUIRES_KERNEL_HEADER=1 BootShim/BootShim.S -o offline-shim.o
+          llvm-objcopy -O binary -j .text offline-shim.o offline-shim.bin
+          stage=inspect
+          log="$RUNNER_TEMP/caihong.log"
+          python3 -I - >"$log" 2>&1 <<'PY'
+          import hashlib,lzma,os,struct,json,uuid,re
+          from pathlib import Path
+          if not __debug__: raise SystemExit('Assertions required')
+          base=Path('Build/caihongProbePkg/RELEASE_CLANGPDB')
+          fd=base/'FV/SILICIUM_UEFI.fd'
+          image=fd.read_bytes()
+          previous='fbd74b470a7696da20b96ed664f186944188377c63355f10156d5452017e5a73'
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def num(b,p,n):return int.from_bytes(b[p:p+n],'little')
+          def guid(b,p):return str(uuid.UUID(bytes_le=b[p:p+16]))
+          def align(p,a):return (p+a-1)&-a
+          def volume(b):
+              assert b[40:44]==b'_FVH' and num(b,32,8)==len(b),'FV length or signature'
+              h=num(b,48,2)
+              assert 56<=h<=4096 and h%2==0 and sum(struct.unpack_from('<%dH'%(h//2),b))%65536==0,'FV checksum'
+              ext=num(b,52,2)
+              if ext:
+                  end=ext+num(b,ext+16,4)
+                  assert ext+20<=end<=len(b),'FV extension'
+                  h=max(h,end)
+              files={}
+              p=align(h,8)
+              while p+24<=len(b):
+                  if b[p:p+24] in (bytes(24),b'\xff'*24):break
+                  kind=b[p+18];n=num(b,p+20,3);hdr=24
+                  if b[p+19]&1:
+                      n=num(b,p+24,8);hdr=32
+                  assert hdr<=n<=len(b)-p,('FFS size',hex(p),n)
+                  if kind not in (0,0xf0,0xff):
+                      key=guid(b,p)
+                      assert key not in files,('duplicate FFS',key)
+                      files[key]=(kind,b[p+hdr:p+n])
+                  p=align(p+n,8)
+              return files
+          def sections(b):
+              p=0
+              while p+4<=len(b):
+                  n=num(b,p,3);typ=b[p+3];h=4
+                  if n==0xffffff:n=num(b,p+4,4);h=8
+                  assert h<=n<=len(b)-p,('section length',hex(p),n)
+                  yield typ,b[p+h:p+n],h
+                  p=align(p+n,4)
+          def only(seq,what):
+              x=list(seq)
+              assert len(x)==1,(what,len(x))
+              return x[0]
+          def pe64(b):
+              assert b[:2]==b'MZ' and len(b)>64,'DOS header'
+              off=num(b,60,4)
+              assert b[off:off+6]==b'PE\0\0\x64\xaa' and num(b,off+24,2)==0x20b,'AArch64 PE32+'
+              return b
+          assert len(image)==4194304
+          outer=volume(image)
+          sec=only((b for t,b,h in sections(outer['9affb503-e643-4141-8b90-17e8588b1d35'][1]) if t==18),'SEC TE')
+          assert sec[:4]==b'VZ\x64\xaa','AArch64 SEC'
+          packed=outer['9e21fd93-9c72-4c15-8c4b-e77f1db2d792'][1]
+          payload,h=only(((b,h) for t,b,h in sections(packed) if t==2 and guid(b,0)=='ee4e5898-3914-4259-9d6e-dc7bd79403cf'),'LZMA')
+          off=num(payload,16,2)-h
+          assert 20<=off<len(payload)
+          dec=lzma.LZMADecompressor(format=lzma.FORMAT_ALONE,memlimit=256<<20)
+          raw=dec.decompress(payload[off:],max_length=64<<20)
+          assert 0<len(raw)<64<<20 and dec.eof,'Incomplete FV payload'
+          inner=volume(only((b for t,b,h in sections(raw) if t==0x17),'inner FV'))
+          required={'PadProbeResetDxe':'34508051-5c16-46c9-863d-8690f24d0264','PadInitrdDxe':'8f2aebe1-2dab-438b-a631-7bab1ed6f405','DarwinBoot':'1b64af87-8415-4b57-9b16-680d70913b9f'}
+          ufs='0d35cd8e-97ea-4f9a-96af-0f0d89f76567'
+          assert ufs not in outer and ufs not in inner,'UFSDxe present'
+          info={}
+          for name,key in required.items():
+              b=pe64(only((x for t,x,h in sections(inner[key][1]) if t==16),name))
+              candidates=list(base.rglob(name+'.efi'))
+              assert candidates and all(pe64(p.read_bytes()) for p in candidates)
+              info[name]={'bytes':len(b),'sha256':sha(b),'exact_build_copy':any(p.read_bytes()==b for p in candidates)}
+          # The named RAM descriptors in the linked SEC executable have a 32-byte inline name.
+          src=Path('Platforms/OnePlus/caihongPkg/Library/MemoryMapLib/MemoryMapLib.c').read_text()
+          rows=re.findall(r'"(PadRam\d+|DXE_Heap|UEFI_FD|Kernel|Display_Reserved)"\s*,\s*(0x[0-9a-f]+)\s*,\s*(0x[0-9a-f]+)',src,re.I)
+          assert len(rows)==15,len(rows)
+          assert not any(name in sec for name in [b'PadRam06',b'PadRam12'])
+          for name,a,n in rows:
+              assert struct.pack('<32sQQ',name.encode(),int(a,16),int(n,16)) in sec,('SEC descriptor mismatch',name)
+          shim=Path('offline-shim.bin').read_bytes()
+          assert len(shim)==112 and sha(shim)=='edf849b076d3ead454dd98e692cc6fb1e17c478ebe15dc131ce10fc8528d0f36','BootShim differs from v3'
+          assert struct.unpack_from('<QQ',shim,8)==(0xa7100000,len(shim)+len(image)) and shim[56:60]==b'ARMd'
+          report=dict(fd_sha256=sha(image),same_as_v41=sha(image)==previous,fd_bytes=len(image),inner_files=len(inner),SEC_descriptors_checked=len(rows),embedded=info,known_UFSDxe_found=False,shim_matches_v3=True,android_image_built=False,hardware_tested=False)
+          print(json.dumps(report,indent=2))
+          folder=Path(os.environ['RUNNER_TEMP'])/'offline-review'
+          folder.mkdir(mode=0o700)
+          (folder/'audit.json').write_text(json.dumps(report,indent=2)+'\n')
+          (folder/'UEFI.fd.offline').write_bytes(image)
+          (folder/'BootShim.bin.offline').write_bytes(shim)
+          (folder/'README.txt').write_text('Offline engineering components only. No device-specific DTB, boot image or OS. Do not flash these files to any partition.\n仅供离线分析。不可刷入任何分区。\n')
+          summary='### PASS - v5 offline FV audit\n\n    '+json.dumps(report,indent=2).replace('\n','\n    ')+'\n'
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:f.write(summary)
+          PY
+          cat "$log"
+      - name: Keep offline components for inspection
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: caihong-offline-v5
+          path: ${{ runner.temp }}/offline-review/
+          if-no-files-found: error
+          retention-days: 7

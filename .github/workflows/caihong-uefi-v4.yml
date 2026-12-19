@@ -1,4 +1,4 @@
-name: Caihong 8GB UEFI v4
+name: Caihong 8GB UEFI v4.1
 on:
   workflow_dispatch:
 permissions:
@@ -14,7 +14,7 @@ jobs:
           set -euo pipefail
           export LC_ALL=C.UTF-8
           stage=setup
-          trap 'rc=$?; if ((rc)); then echo "::error::Failed at $stage (exit $rc)"; echo "### Failed at $stage" >> "$GITHUB_STEP_SUMMARY"; if test -f "$RUNNER_TEMP/caihong.log"; then { echo "First errors and last log lines"; echo "~~~~"; grep -im 15 -E "error|fatal|failed|exception" "$RUNNER_TEMP/caihong.log" | cut -c1-450 || true; tail -35 "$RUNNER_TEMP/caihong.log" | cut -c1-450; echo "~~~~"; } >> "$GITHUB_STEP_SUMMARY"; fi; fi' EXIT
+          trap 'rc=$?; if ((rc)); then echo "::error::Failed at $stage (exit $rc)"; echo "### Failed at $stage" >> "$GITHUB_STEP_SUMMARY"; if test -f "$RUNNER_TEMP/caihong.log"; then { echo "First errors and last log lines"; echo "~~~~"; grep -i -m 5 -B 2 -A 5 -E "error [0-9a-f]{4}:|fatal error:|error:|undefined symbol|exception|traceback" "$RUNNER_TEMP/caihong.log" | cut -c1-620 || true; tail -35 "$RUNNER_TEMP/caihong.log" | cut -c1-450; echo "~~~~"; } >> "$GITHUB_STEP_SUMMARY"; fi; fi' EXIT
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential uuid-dev acpica-tools nasm patch clang-18 lld-18 llvm-18 llvm-18-tools python3-yaml python3-packaging python3-setuptools
           export CLANG_BIN=/usr/lib/llvm-18/bin/
@@ -41,8 +41,35 @@ jobs:
           test "$(git -C mu rev-parse HEAD:Mu_Basecore)" = 64f478939955e45faa632c160ae2a75a5ff7ef7f
           stage=submodules
           git -C mu submodule update --init --depth 1 --jobs 3 Common/Mu Common/Mu_OEM_Sample Mu_Basecore
-          git -C mu/Mu_Basecore submodule update --init --depth 1 MdePkg/Library/BaseFdtLib/libfdt MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+          # Source submodules pinned by Mu_Basecore itself, not the separate host tools checkout.
+          core=mu/Mu_Basecore
+          deps=(
+            MdePkg/Library/MipiSysTLib/mipisyst
+            SecurityPkg/DeviceSecurity/SpdmLib/libspdm
+            MdePkg/Library/BaseFdtLib/libfdt
+            MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+          )
+          git -C "$core" submodule update --init --depth 1 --jobs 4 -- "${deps[@]}"
           git -C tools submodule update --init --depth 1 BaseTools/Source/C/BrotliCompress/brotli
+          stage=dependency-check
+          for dep in "${deps[@]}"; do
+            want=$(git -C "$core" rev-parse "HEAD:$dep")
+            got=$(git -C "$core/$dep" rev-parse HEAD)
+            if [[ "$got" != "$want" ]]; then
+              echo "::error::Wrong commit for $dep" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Pinned $dep $got"
+          done
+          missing=0
+          for file in "${deps[0]}/library/include/mipi_syst.h.in" "${deps[1]}/include/library" "${deps[2]}/libfdt/libfdt.h" "${deps[3]}/c/include/brotli"; do
+            if [[ ! -e "$core/$file" ]]; then
+              echo "::error::Missing $core/$file" | tee -a "$GITHUB_STEP_SUMMARY"
+              missing=1
+            fi
+          done
+          test "$missing" = 0
+          echo "Mu_Basecore dependencies verified (MIPI Sys-T, libspdm, libfdt, Brotli)." >> "$GITHUB_STEP_SUMMARY"
           stage=source-overlay
           echo 'Preparing an isolated RAM-disk compilation. No stock inputs, boot image or device access.'
           python3 -I - <<'PY'
@@ -117,7 +144,7 @@ jobs:
               assert pe[offset:offset+6]==b'PE\0\0\x64\xaa',module
               drivers[module]=len(pe)
           result=dict(fd_bytes=len(b),fd_sha256=hashlib.sha256(b).hexdigest(),fv_header_valid=True,arm64_module_bytes=drivers,android_image_built=False,hardware_tested=False)
-          summary='### PASS - caihong 8GB offline UEFI build\n\n    '+json.dumps(result,indent=2).replace('\n','\n    ')+'\n'
+          summary='### PASS - caihong 8GB offline UEFI build v4.1\n\n    '+json.dumps(result,indent=2).replace('\n','\n    ')+'\n'
           print(summary)
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:f.write(summary)
           fd.unlink()

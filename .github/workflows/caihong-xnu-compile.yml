@@ -1,0 +1,133 @@
+name: Caihong XNU compile
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  xnu:
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      GIT_TERMINAL_PROMPT: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Get public source snapshots
+        run: |
+          set -euo pipefail
+          fetch_source() {
+            local repo="$1" rev="$2" dest="$3"
+            git init --quiet "$dest"
+            git -C "$dest" remote add origin "https://github.com/$repo.git"
+            git -C "$dest" fetch --no-tags --depth=1 origin "$rev"
+            git -C "$dest" checkout --quiet --detach FETCH_HEAD
+            test "$(git -C "$dest" rev-parse HEAD)" = "$rev"
+          }
+          fetch_source breezeczz/UniXNU-caihong d6e55af82d1837190fa1b8ce22e22ba328f6c66d board
+          fetch_source UniXNU/UniXNU 429d337ca53c8f88759710c4daf35bd6ff502f5f board/sources/UniXNU
+          fetch_source UniXNU/UniXNU-sm8550-common 23b2049fcd9e30356161def84231334fb55ecca9 board/sources/UniXNU-sm8550-common
+          test ! -e board/local.toml
+          printf '%s\n' '[[source]]' 'name = "sm8550"' 'kind = "soc"' 'local = "sources/UniXNU-sm8550-common"' > board/local.toml
+          echo '### Public source pins verified' >> "$GITHUB_STEP_SUMMARY"
+      - name: Prepare macOS host
+        run: |
+          set -euo pipefail
+          if test -d /Applications/Xcode_26.6.app/Contents/Developer; then
+            export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version | tee -a "$GITHUB_STEP_SUMMARY"
+          xcrun --sdk iphoneos --show-sdk-version
+          test "$(uname -m)" = arm64
+          for name in python@3.13 llvm lld cmake ninja unifdef dtc mtools; do
+            if ! brew list --versions "$name" 2>/dev/null | grep -q .; then brew install "$name"; fi
+          done
+          echo "$(brew --prefix python@3.13)/libexec/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          df -h .
+      - name: Compile board sources without firmware or prelink
+        run: |
+          set -euo pipefail
+          cd board/sources/UniXNU
+          python3 -IB - <<'PY'
+          import os,sys,struct,json,traceback,re,subprocess
+          from pathlib import Path
+          root=Path.cwd()
+          report=Path(os.environ['GITHUB_STEP_SUMMARY'])
+          def note(s):
+              print(s,flush=True)
+              with report.open('a') as f: print(s+'\n',file=f)
+          def require(v,message):
+              if not v: raise RuntimeError(message)
+          def arm_macho(path,kind):
+              if not path.is_file(): return False
+              with path.open('rb') as f: h=f.read(32)
+              return len(h)==32 and struct.unpack_from('<II',h)==(0xfeedfacf,0x100000c) and struct.unpack_from('<I',h,12)[0]==kind
+          def diagnostics(ctx):
+              base=ctx.tree/'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
+              for rel in ['osfmk/DEVELOPMENT/startup.o','bsd/DEVELOPMENT/bsd_init.o']:
+                  obj=base/rel
+                  note(f'- {obj.name} — ARM64 object {arm_macho(obj,1)}, compile record {Path(str(obj)+".json").is_file()}')
+              stamp=ctx.work/'xnu-inputs.json'
+              if stamp.is_file():
+                  record=json.loads(stamp.read_text())
+                  note(f'- Prepared patches {len(record["patches"])} on XNU {record["commit"]}')
+              else: note('- XNU patch preparation unconfirmed')
+              return base
+          sys.path.insert(0,str(root/'scripts'))
+          from unixnu import cli,config,kernel,toolchain,patches,payload
+          board=root.parents[1]
+          flags=['-D',str(board),'--os','macos-27.3-26C5035r','--out',str(root/'out'),'-j','3']
+          def context(args):
+              return config.Context(cli.parser().parse_args(args+flags))
+          stage='configuration'
+          ctx=None
+          try:
+              cli.cmd_defconfig(context(['defconfig','opd2404_macos_defconfig']))
+              ctx=context(['build','kernel'])
+              ctx.refuse_example()
+              cfg=ctx.need_config()
+              require(ctx.board['arch']['page_size']==16384 and cfg.get('XNU_NATIVE_UFS') is False and not cfg.get('XNU_OWNER_DATA_MOUNT'),'unexpected board profile')
+              payload.check_data_input(ctx,None)
+              note('### Caihong — compile only, shared baseline, no device image')
+              stage='fetch and assemble'
+              modules=cli.prepare(ctx,['kernel'])
+              stage='source checks'
+              names=patches.plan(ctx,modules)
+              note(f'- Patches listed {len(names)}')
+              require(len(names)==163,'unexpected patch series')
+              rev=subprocess.check_output(['git','-C',modules['refer','xnu'].path,'rev-parse','HEAD'],text=True).strip()
+              require(rev=='ac9718fb1af618d5ce8678d0dc6e8a58f252216f','unexpected XNU revision')
+              kernel.preflight(ctx)
+              stage='XNU compile and archives'
+              note('- Kernel source preflight completed')
+              with toolchain.environment(ctx):
+                  kernel.build(ctx,modules)
+              stage='native output check'
+              native=ctx.tree/ctx.board['kernel']['prelink']['kernel']
+              require(arm_macho(native,2),'missing native ARM64 Mach-O executable')
+              note('### PASS — native kernel linked, prelink and boot untested')
+          except Exception as e:
+              note('### STOP — '+stage)
+              # Keep only short text diagnostics. No source, images, credentials or logs uploaded as artifacts.
+              safe=lambda s: re.sub(r'https?://\S+', '[url]',s).replace(chr(96),"'")[:240]
+              note('    '+safe(type(e).__name__))
+              for line in str(e).splitlines()[:6]: note('    '+safe(line))
+              if ctx is not None:
+                  logs=sorted(ctx.logs.glob('*.log'),key=lambda x:x.stat().st_mtime,reverse=True)
+                  for f in logs[:2]:
+                      with f.open(errors='replace') as stream:
+                          matches=[]
+                          for line in stream:
+                              if re.search(r'error:|fatal:|not found|no such file|missing|failed|undefined symbols',line,re.I):
+                                  matches.append(safe(line.strip()))
+                              if len(matches)==4: break
+                      if matches: note('    '+f.name+'\n    '+'\n    '.join(matches))
+              traceback.print_exc()
+              raise SystemExit(1)
+          finally:
+              if ctx is not None: diagnostics(ctx)
+          PY

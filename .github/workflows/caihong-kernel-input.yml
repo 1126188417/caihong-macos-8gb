@@ -1,0 +1,64 @@
+name: Caihong KernelCache input
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - name: Verify the pinned public macOS input without exporting binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          rev=429d337ca53c8f88759710c4daf35bd6ff502f5f
+          git init -q source
+          git -C source remote add origin https://github.com/UniXNU/UniXNU.git
+          git -C source fetch --depth 1 --no-tags origin "$rev"
+          git -C source checkout -q --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$rev"
+          cd source
+          if ! python3 -c 'import tomllib' 2>/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install python@3.13
+            export PATH="$(brew --prefix python@3.13)/libexec/bin:$PATH"
+          fi
+          python3 -IB - <<'PY'
+          import hashlib, os, sys, tempfile, tomllib, types, urllib.parse
+          from pathlib import Path
+          sys.path.insert(0,str(Path('scripts').resolve()))
+          from unixnu import ipsw
+          def note(msg):
+              print(msg,flush=True)
+              with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as log:
+                  print(msg+'\n',file=log)
+          board=tomllib.loads(Path('profiles/os/macos-27.3-26C5035r/profile.toml').read_text())
+          target=board['ipsw']
+          url=target['url']
+          pin=board['kernel']['prelink']['kernelcache_sha256']
+          if (target['build']!='26C5035r' or urllib.parse.urlsplit(url).netloc!='updates.cdn-apple.com'
+              or not url.startswith('https://') or pin!='d1003b5143ffd88439b4d45b6017f587171cfe6855660bed05370a2ea5db9fe9'):
+              sys.exit('profile mismatch')
+          stage='Apple IPSW directory and BuildManifest'
+          try:
+              with tempfile.TemporaryDirectory() as temp:
+                  ctx=types.SimpleNamespace(board=board,out_root=Path(temp))
+                  source=ipsw.Ipsw(ctx,spec=url)
+                  stage='KernelCache member'
+                  _,length,compressed=source.info('KernelCache')
+                  if not (0<length<=512*1024**2 and 0<compressed<=512*1024**2):
+                      sys.exit('unexpected member size')
+                  note(f'- BuildManifest matched {target["build"]}, {target["product"]}. KernelCache member {length} bytes.')
+                  stage='KernelCache retrieval, decompression and digest'
+                  path=ipsw.kernelcache(ctx,source)
+                  with path.open('rb') as f:
+                      actual=hashlib.file_digest(f,'sha256').hexdigest()
+                  if actual!=pin: sys.exit('mismatched KernelCache')
+                  note(f'### PASS — ARM64 input verified ({path.stat().st_size} bytes)')
+                  note('SHA256 `'+actual+'`')
+                  source.zip.close()
+                  source.stream.close()
+          except Exception as exc:
+              note('### STOP — '+stage)
+              note('    '+type(exc).__name__+' '+str(exc)[:220].replace(chr(10),' '))
+              raise SystemExit(1)
+          PY

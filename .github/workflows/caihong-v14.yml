@@ -1,0 +1,202 @@
+name: Caihong V14 ARM64 simulation
+"on":
+  workflow_dispatch:
+permissions: {}
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Compare original and guarded copy paths offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          trap 'echo "V14 stopped at shell line $LINENO" >> "$GITHUB_STEP_SUMMARY"' ERR
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang-18 llvm-18 python3-venv
+          /usr/bin/python3 -m venv env
+          echo 'unicorn==2.1.4 --hash=sha256:9d6e6dea140560de4ebd8446661f7ef84a357d428c14a3ef09dacd306ec8c239' > requirements.txt
+          env/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r requirements.txt
+          cat > old.s <<'END_FILE'
+          _Head:
+            adr x1, _Payload
+            b _Start
+          _StackBase:
+            .quad 0xA7100000
+          _StackSize:
+            .quad 0x400000 + (_Payload - _Head)
+            .quad 0
+            .quad 0
+            .quad 0
+            .quad 0
+            .ascii "ARM\x64"
+            .long 0
+          _Start:
+            mov x4, x1
+            ldr x5, =0xA7100000
+            cmp x4, x5
+            beq _Entry
+            ldr x6, =0x400000
+          _CopyLoop:
+            ldp x2, x3, [x4], #16
+            stp x2, x3, [x5], #16
+            subs x6, x6, #16
+            b.ne _CopyLoop
+            ldr x5, =0xA7100000
+          _Entry:
+            br x5
+          _Dead:
+            b _Dead
+          .text
+          .align 4
+          _Payload:
+          END_FILE
+          cat > guard.s <<'END_FILE'
+          // Offline copy-path candidate only. No firmware, cache setup or device reset.
+          .text
+          .balign 16
+          .Lhead:
+            adr x1, .Lpayload
+            b .Lcheck
+            .quad 0
+            .quad 0x400000 + (.Lpayload - .Lhead)
+            .quad 0,0,0,0
+            .ascii "ARM\x64"
+            .long 0
+          .Lcheck:
+            adr x4, .Lhead
+            mov x5, #0xa8000000
+            cmp x4, x5
+            b.lo .Lreject
+            tst x4, #0x1fffff
+            b.ne .Lreject
+            mov x6, #0x400000
+            add x7, x1, x6
+            mov x8, #0xb6ff0000
+            movk x8, #0xf000
+            cmp x7, x8
+            b.hi .Lreject
+            // DTB must be after payload and fully below the observed V12 initrd.
+            cmp x0, x7
+            b.lo .Lreject
+            tst x0, #7
+            b.ne .Lreject
+            sub x9, x8, #40
+            cmp x0, x9
+            b.hi .Lreject
+            ldr w9, [x0]
+            rev w9, w9
+            mov w10, #0xd00d0000
+            movk w10, #0xfeed
+            cmp w9, w10
+            b.ne .Lreject
+            ldr w9, [x0, #4]
+            rev w9, w9
+            cmp w9, #40
+            b.lo .Lreject
+            cmp w9, #0x200, lsl #12
+            b.hi .Lreject
+            add x9, x0, x9
+            cmp x9, x8
+            b.hi .Lreject
+            mov x5, #0xa7100000
+            mov x4, x5
+          .Lcopy:
+            ldp x2, x3, [x1], #16
+            stp x2, x3, [x4], #16
+            subs x6, x6, #16
+            b.ne .Lcopy
+            dsb sy
+            br x5
+          .Lreject:
+            // Simulator stop point. This loop must never be deployed on a tablet.
+            b .Lreject
+          .balign 16
+          .Lpayload:
+          END_FILE
+          cat > cases.py <<'END_FILE'
+          import hashlib,struct,json,pathlib
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          old=pathlib.Path('old.bin').read_bytes()
+          guard=pathlib.Path('guard.bin').read_bytes()
+          assert sha(old)=='edf849b076d3ead454dd98e692cc6fb1e17c478ebe15dc131ce10fc8528d0f36'
+          assert sha(guard)=='ca598bae27c98b3ebd06806512d3bfd2973fd519fa8a5f5d1b96c32759029cbe'
+          SIZE=4<<20
+          FD=0xa7100000
+          A=0xa8000000
+          RD=0xb6fff000
+          F=0xb6dfe000 # test input, not a measurement
+          L=146765
+          MAGIC=0xd00dfeed
+          for code,offset in [(old,FD),(guard,0)]:
+              assert code[56:60]==b'ARMd' and struct.unpack_from('<QQ',code,8)==(offset,len(code)+SIZE)
+          payload=hashlib.shake_256(b'V14 synthetic payload, not firmware').digest(SIZE)
+          sentinel=b'\xa5'*SIZE
+          def cases():
+              yield 'low',A,F,L,MAGIC,True
+              yield 'next',A+0x200000,F,L,MAGIC,True
+              yield 'high',0xb6800000,F,L,MAGIC,True
+              yield 'exact-fdt-limit',A,RD-0x200000,0x200000,MAGIC,True
+              yield 'below-window',A-0x200000,F,L,MAGIC,False
+              yield 'pc-misaligned',A+4096,F,L,MAGIC,False
+              yield 'payload-overlaps-rd',0xb6c00000,F,L,MAGIC,False
+              yield 'null-x0',A,0,L,MAGIC,False
+              yield 'x0-in-fd',A,FD,L,MAGIC,False
+              yield 'x0-in-source',A,A+0x1000,L,MAGIC,False
+              yield 'x0-unaligned',A,F+1,L,MAGIC,False
+              yield 'x0-in-initrd',A,RD,L,MAGIC,False
+              yield 'x0-high',A,0xfffffffffffffff8,L,MAGIC,False
+              yield 'bad-magic',A,F,L,0,False
+              yield 'too-short',A,F,39,MAGIC,False
+              yield 'too-long',A,F,0x200001,MAGIC,False
+              yield 'end-in-initrd',A,RD-4096,4097,MAGIC,False
+          def test(run):
+              for code in (old,guard):
+                  for label,pc,x0,length,magic,ok in cases():
+                      if code==old and not ok:continue
+                      run(code,label,pc,x0,length,magic,ok)
+              print(json.dumps(dict(original_cases=4,guard_accept=4,guard_reject=13,
+                  guard_bytes=len(guard),guard_sha256=sha(guard),copy_bytes=SIZE,
+                  x0_preserved=True,physical_pc_measured=False,physical_x0_measured=False,
+                  firmware_executed=False,device_image=False),indent=2))
+          END_FILE
+          cat > emu.py <<'END_FILE'
+          from cases import *
+          from unicorn import Uc,UC_ARCH_ARM64,UC_MODE_ARM,UC_PROT_ALL,UC_PROT_READ,UC_PROT_EXEC
+          from unicorn.arm64_const import UC_ARM64_REG_PC,UC_ARM64_REG_X0,UC_ARM64_REG_X5
+          def run(code,label,pc,x0,length,magic,ok):
+              uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
+              # Trap unexpected writes via page protections. Do not execute synthetic data.
+              uc.mem_map(FD,SIZE,UC_PROT_ALL if ok else UC_PROT_READ)
+              uc.mem_write(FD,sentinel)
+              uc.mem_map(pc,SIZE+4096,UC_PROT_EXEC|UC_PROT_READ)
+              uc.mem_write(pc,code+payload)
+              if pc+SIZE+4096<=x0<=RD-40:
+                  page=x0 & ~4095
+                  uc.mem_map(page,8192,UC_PROT_READ)
+                  uc.mem_write(x0,struct.pack('>II',magic,length))
+              uc.reg_write(UC_ARM64_REG_X0,x0)
+              # Stop BEFORE the final BR or the branch-to-self test trap.
+              inst=bytes.fromhex('a0001fd6' if ok else '00000014')
+              stop=pc+code.index(inst,64)
+              uc.emu_start(pc,stop,count=1400000)
+              assert uc.reg_read(UC_ARM64_REG_PC)==stop,label
+              assert uc.reg_read(UC_ARM64_REG_X0)==x0,label
+              if ok:assert uc.reg_read(UC_ARM64_REG_X5)==FD,label
+              assert uc.mem_read(FD,SIZE)==(payload if ok else sentinel),label
+              assert uc.mem_read(pc,SIZE+len(code))==code+payload,label
+          test(run)
+          END_FILE
+          for part in old guard; do
+            clang-18 --target=aarch64-none-elf -c "$part.s" -o "$part.o"
+            llvm-objcopy-18 -O binary -j .text "$part.o" "$part.bin"
+          done
+          env/bin/python emu.py | tee summary.json
+          {
+            echo '### V14 PASS · ARM64 copy simulation'
+            echo 'Synthetic data only. The emulator stopped before handoff. No tablet, disk image or firmware execution.'
+            echo '~~~~json'
+            cat summary.json
+            echo '~~~~'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,180 @@
+name: Caihong V15 Linux handoff
+"on":
+  workflow_dispatch:
+permissions: {}
+jobs:
+  handoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Compare both paths on synthetic data
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          trap 'echo "V15 stopped at shell line $LINENO" >> "$GITHUB_STEP_SUMMARY"' ERR
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang-18 llvm-18 python3-venv
+          /usr/bin/python3 -m venv env
+          echo 'unicorn==2.1.4 --hash=sha256:9d6e6dea140560de4ebd8446661f7ef84a357d428c14a3ef09dacd306ec8c239' > requirements.txt
+          env/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r requirements.txt
+          cat > probe.s <<'END_FILE'
+          // Arch-only diagnostic. x0 retains the original DTB. No firmware copy.
+          // Caller substitutes size, flags and the property descriptor from its V12.
+          .text
+          .balign 16
+          .Lhead:
+              b .Lcheck
+              nop
+              .quad 0
+              .quad 0x4000000
+              .quad 0,0,0,0
+              .ascii "ARM\x64"
+              .long 0
+          .Lcheck:
+              adr x4, .Lhead
+              mov x5, #0xa8000000
+              cmp x4, x5
+              b.ne .Llinux
+              mov x5, #0xac000000
+              cmp x0, x5
+              b.lo .Llinux
+              tst x0, #7
+              b.ne .Llinux
+              mov x5, #0xb6ff0000
+              movk x5, #0xf000
+              sub x6, x5, #40
+              cmp x0, x6
+              b.hi .Llinux
+              ldr w6, [x0]
+              rev w6, w6
+              mov w7, #0xd00d0000
+              movk w7, #0xfeed
+              cmp w6, w7
+              b.ne .Llinux
+              adr x8, .Lparams
+              ldr w6, [x0,#4]
+              rev w6, w6
+              ldr w7, [x8]
+              cmp w6, w7
+              b.ne .Llinux
+              cmp w6, #80
+              b.lo .Llinux
+              cmp w6, #512, lsl #12
+              b.hi .Llinux
+              add x9, x0, x6
+              cmp x9, x5
+              b.hi .Llinux
+              ldr w7, [x8,#4]
+              cmp w7, #40
+              b.lo .Llinux
+              tst w7, #3
+              b.ne .Llinux
+              add x10, x0, x7
+              add x11, x10, #32
+              cmp x11, x9
+              b.hi .Llinux
+              // Compare property type, length, name offset, value, NUL and padding.
+              add x8, x8, #8
+              mov x12, #8
+          .Lmatch:
+              ldr w13, [x10],#4
+              ldr w14, [x8],#4
+              cmp w13, w14
+              b.ne .Llinux
+              subs x12, x12, #1
+              b.ne .Lmatch
+              // Only v11 -> v15, only in this boot's DTB copy in RAM.
+              mov w13, #53
+              sturb w13, [x10,#-18]
+              dsb sy
+          .Llinux:
+              mov x1, xzr
+              mov x2, xzr
+              mov x3, xzr
+              b .Lhead+0x200000
+          .org 512
+          .Lparams:
+              .space 40
+          END_FILE
+          cat > cases.py <<'END_FILE'
+          from pathlib import Path
+          import struct,hashlib,json
+          template=Path(__file__).with_name('probe.bin').read_bytes()
+          pin='bd234b7d9e28a83770b383ca71c7c0e915bef7d8b5dde25b447e31fec7067241'
+          assert len(template)==552 and hashlib.sha256(template).hexdigest()==pin
+          A=0xa8000000
+          F=0xb6dfe000
+          R=0xb6fff000
+          L=149050
+          H=0x200000
+          P=0x138
+          magic=0xd00dfeed
+          prop=struct.pack('>III',3,17,0x543)+b'v11-0123456789ab'+bytes(4)
+          assert len(prop)==32
+          def test(run):
+              good=bad=0
+              for label,ok,changes in [
+                  ('typical',True,{}),('lower',True,dict(f=0xac000000)),
+                  ('upper',True,dict(f=(R-L)&~7)),('last-byte',True,dict(off=(L-32)&~3)),
+                  ('unaligned-pc',False,dict(pc=A+4096)),('other-pc',False,dict(pc=A+H)),
+                  ('low-pc',False,dict(pc=A-H)),('zero-x0',False,dict(f=0)),
+                  ('in-kernel',False,dict(f=A+H+0x1000)),('unaligned',False,dict(f=F+1)),
+                  ('inside-rd',False,dict(f=R)),('wrap',False,dict(f=2**64-8)),
+                  ('past-rd',False,dict(f=R-4096)),('wrong-magic',False,dict(m=1)),
+                  ('changed-size',False,dict(sz=L+8)),('tiny',False,dict(sz=64,want=64)),
+                  ('huge',False,dict(sz=H+1,want=H+1)),('offset-header',False,dict(off=12)),
+                  ('offset-odd',False,dict(off=P+1)),('offset-large',False,dict(off=0xffffffff)),
+                  ('offset-late',False,dict(off=L-30)),('tag-differs',False,dict(diff=15)),
+                  ('property-differs',False,dict(diff=3)),('pad-differs',False,dict(diff=31))]:
+                  opts=dict(pc=A,f=F,m=magic,sz=L,want=L,off=P,diff=None)
+                  opts.update(changes)
+                  pc,f,m,sz,want,off,diff=opts.values()
+                  src=bytearray(template)
+                  struct.pack_into('<II',src,512,want,off)
+                  src[520:552]=prop
+                  dt=bytearray(L)
+                  struct.pack_into('>II',dt,0,m,sz)
+                  if 40<=off<=L-32:dt[off:off+32]=prop
+                  if diff!=None:dt[off+diff]^=1
+                  writes=run(pc,f,bytes(src),bytes(dt))
+                  assert writes==([(f+off+14,1,53)] if ok else []),label
+                  good+=int(ok);bad+=int(not ok)
+              print(json.dumps(dict(tag_changed=good,unchanged=bad,all_reach_linux_entry=True,x0_preserved=True,
+                    x1_x2_x3_zero=True,template_sha256=pin,linux_executed=False,firmware_executed=False,device_image=False),indent=2))
+          END_FILE
+          cat > emu.py <<'END_FILE'
+          from cases import *
+          from unicorn import Uc,UC_ARCH_ARM64,UC_MODE_ARM,UC_PROT_READ,UC_PROT_EXEC,UC_PROT_WRITE,UC_HOOK_MEM_WRITE
+          from unicorn.arm64_const import UC_ARM64_REG_PC,UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2,UC_ARM64_REG_X3
+          def run(pc,f,src,dt):
+              uc=Uc(UC_ARCH_ARM64,UC_MODE_ARM)
+              uc.mem_map(pc,4096,UC_PROT_READ|UC_PROT_EXEC)
+              uc.mem_write(pc,src)
+              uc.mem_map(pc+H,4096,UC_PROT_READ|UC_PROT_EXEC)
+              if 0xac000000<=f<=R-40 and f%8==0:
+                  page=f&~4095
+                  uc.mem_map(page,((f-page+len(dt)+4095)//4096)*4096,UC_PROT_READ|UC_PROT_WRITE)
+                  uc.mem_write(f,dt)
+              writes=[]
+              def record(uc,access,address,size,value,opaque):
+                  writes.append((address,size,value))
+              uc.hook_add(UC_HOOK_MEM_WRITE,record)
+              regs=[UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2,UC_ARM64_REG_X3]
+              for k,v in zip(regs,[f,1,2,3]):uc.reg_write(k,v)
+              uc.emu_start(pc,pc+H,count=500)
+              assert uc.reg_read(UC_ARM64_REG_PC)==pc+H
+              assert [uc.reg_read(k) for k in regs]==[f,0,0,0]
+              return writes
+          test(run)
+          END_FILE
+          clang-18 --target=aarch64-none-elf -c probe.s -o probe.o
+          llvm-objcopy-18 -O binary -j .text probe.o probe.bin
+          env/bin/python emu.py | tee summary.json
+          {
+            echo '### V15 PASS · Linux handoff simulation'
+            echo 'Emulation stops at the Linux entry. No firmware or OS was executed.'
+            echo '~~~~json'
+            cat summary.json
+            echo '~~~~'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,314 @@
+name: Caihong 8GB ARM64 v3
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Compile and compare ARM64 tables in QEMU
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends device-tree-compiler gcc clang binutils gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          fetch_pinned_source() {
+            local repo="$1" dest="$2" sha="$3"
+            git init -q "$dest"
+            git -C "$dest" fetch -q --no-tags --depth=1 "https://github.com/$repo.git" "$sha"
+            git -C "$dest" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$dest" rev-parse HEAD)" = "$sha"
+          }
+          fetch_pinned_source breezeczz/UniXNU-caihong board d6e55af82d1837190fa1b8ce22e22ba328f6c66d
+          fetch_pinned_source UniXNU/UniXNU-sm8550-common soc 23b2049fcd9e30356161def84231334fb55ecca9
+          fetch_pinned_source Project-Silicium/Mu-Silicium mu fb4efb37b4ac289ce83ad94c7acb73defb87955c
+          fetch_pinned_source microsoft/mu_basecore core 64f478939955e45faa632c160ae2a75a5ff7ef7f
+          test "$(git -C mu rev-parse HEAD:Mu_Basecore)" = "$(git -C core rev-parse HEAD)"
+          cat > check.py <<'END_FILE'
+          """Offline-only test from four pinned checkouts. No disk-device or USB access."""
+          import hashlib, json, re, shutil, struct, subprocess as sp, sys, tempfile, tomllib
+          from pathlib import Path
+          if not __debug__: sys.exit('Run without -O')
+          here=Path(__file__).resolve().parent
+          board,soc,mu,core=[Path(s).resolve() for s in sys.argv[1:5]]
+          source_files=json.loads((here/'sources.json').read_text())
+          mem,dsc=list(source_files)[:2]
+          ram=[]; reserved=[]
+          for raw in (here/'regions.txt').read_text().splitlines():
+              if raw.startswith('#'): continue
+              t,b,l=raw.split()
+              b,l=int(b,16),int(l,16)
+              {'ram':ram,'res':reserved}[t].append((b,b+l))
+          assert len(ram)==13 and len(reserved)==32
+          def violations(rows):
+              bad={}
+              for k,(a,e) in rows.items():
+                  assert a<e and a%16384==e%16384==0
+                  why=[]
+                  if not any(lo<=a and e<=hi for lo,hi in ram): why.append('outside Arch RAM')
+                  if any(lo<e and a<hi for lo,hi in reserved): why.append('overlaps Arch reserved')
+                  if any(n!=k and lo<e and a<hi for n,(lo,hi) in rows.items()): why.append('overlaps another conventional entry')
+                  if why: bad[k]=why
+              return bad
+          def run(*args,**kw):
+              return sp.run(args,check=True,stdout=sp.PIPE,**kw).stdout
+          def digest(s): return hashlib.sha256(s).hexdigest()
+          def capture(flags,path,exe):
+              run('gcc',*flags,here/'map.c',path,'-o',exe)
+              rows={}
+              native=run(exe)
+              arm=exe.with_suffix('.arm64')
+              run('aarch64-linux-gnu-gcc','-static',*flags,here/'map.c',path,'-o',arm)
+              assert struct.unpack_from('<HH',arm.read_bytes(),16)==(2,183)
+              assert run('qemu-aarch64',arm)==native, 'ARM64 memory descriptors differ'
+              for line in native.decode().splitlines():
+                  key,a,n=line.split()
+                  assert key not in rows
+                  rows[key]=(int(a,16),int(a,16)+int(n,16))
+              return rows
+          def elf_text(obj):
+              raw=obj.read_bytes()
+              assert raw[:6]==b'\x7fELF\x02\x01' and struct.unpack_from('<HH',raw,16)==(1,183)
+              off=struct.unpack_from('<Q',raw,40)[0]
+              size,n,st=struct.unpack_from('<3H',raw,58)
+              def section(i):
+                  name,typ,_,_,p,l=struct.unpack_from('<IIQQQQ',raw,off+i*size)
+                  return name,typ,raw[p:p+l]
+              names=section(st)[2]
+              secs={names[a:].split(b'\0')[0]:v for a,typ,v in map(section,range(n))}
+              assert not secs.get(b'.rela.text') and not secs.get(b'.rel.text')
+              return secs[b'.text']
+          with tempfile.TemporaryDirectory() as td:
+              w=Path(td)
+              for name,sha in source_files.items():
+                  src=board/name
+                  assert digest(src.read_bytes())==sha,name
+                  (w/name).parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copyfile(src,w/name)
+              run('git','apply','--whitespace=error',here/'offline-8g.patch',cwd=w)
+              inc=core/'MdePkg/Include'
+              flags=['-ffreestanding','-fshort-wchar','-I'+str(mu/'Silicon/Silicium/SiliciumPkg/Include'),'-I'+str(inc),'-I'+str(inc/'AArch64'),'-DPAD_CAPTURED_RAM_BANK=1']
+              orig=capture(flags,board/mem,w/'orig')
+              assert len(orig)==14 and set(violations(orig))=={'PadRam06','PadRam12'},violations(orig)
+              failure=sp.run(['gcc',*flags,'-fsyntax-only',w/mem],capture_output=True)
+              assert failure.returncode and b'8GB offline experiment' in failure.stderr
+              flags+=['-DCAIHONG_8G_OFFLINE_TEST=1']
+              new=capture(flags,w/mem,w/'new')
+              assert new=={k:v for k,v in orig.items() if k not in violations(orig)} and not violations(new)
+              defs=dict(re.findall(r'DEFINE\s+(PAD_\w+)\s*=\s*(\d+)',(w/dsc).read_text()))
+              assert defs['PAD_RAMDISK_ONLY']==defs['PAD_PROBE_RESET']=='1'
+              for name in ('PAD_UFS_BOOT','PAD_PROBE_UFS_READ','PAD_PROBE_UFS_EARLY','PAD_PROBE_UFS_GOP','PAD_PROBE_UFS_FAT','PAD_PROBE_USB_LOG'):
+                  assert defs[name]=='0'
+              dtb=w/'test.dtb'
+              run('dtc','-I','dts','-O','dtb','-i',soc/'dts','-o',dtb,w/'dts/opd2404.dts')
+              adt=tomllib.loads((w/'board.toml').read_text())['payload']['adt']
+              start,length=0x900000000,int(adt['owned_memory_size'],0)
+              assert length==4<<30 and start%(32<<20)==0
+              assert new['PadRam11'][0]<=start and start+length<=new['PadRam11'][1]
+              assert dtb.read_bytes().count(struct.pack('>QQ',start,length))==1 and b'memory@a00000000' not in dtb.read_bytes()
+              fw=tomllib.loads((board/'firmware/Resources/Configs/caihong.toml').read_text())
+              base,sz=fw['uefi_fd']['base'],fw['uefi_fd']['size']
+              assert (base,sz)==(0xa7100000,0x400000) and fw['boot_shim']['requires_kernel_header']
+              assert not violations({'fd':(base,base+sz),**new})
+              sh=w/'BootShim/BootShim.S'
+              sh.parent.mkdir()
+              shutil.copyfile(mu/'BootShim/BootShim.S',sh)
+              run('git','apply',board/'firmware/patches/bootshim-image-size.patch',cwd=w)
+              opts=['-DFD_BASE='+hex(base),'-DFD_SIZE='+hex(sz),'-DREQUIRES_KERNEL_HEADER=1']
+              obj=w/'shim.o'
+              if shutil.which('clang'):
+                  run('clang','--target=aarch64-none-elf','-c',*opts,sh,'-o',obj)
+                  run('clang','--target=aarch64-none-elf','-c',*flags,w/mem,'-o',w/'map.o')
+                  assert struct.unpack_from('<HH',(w/'map.o').read_bytes(),16)==(1,183)
+                  target='AArch64 object compiled (clang)'
+              else:
+                  from shim import assemble
+                  assemble(run('gcc','-E','-P',*opts,sh),obj)
+                  target='host GCC only'
+              code=elf_text(obj)
+              assert len(code)==112 and code[56:60]==b'ARMd' and struct.unpack_from('<QQ',code,8)==(base,sz+len(code))
+              sym=run('readelf','-sW',obj).decode()
+              assert int(next(line.split()[1] for line in sym.splitlines() if line.endswith(' _Payload')),16)==len(code)
+              print(json.dumps(dict(test='offline only',original_conflicts=violations(orig),candidate_conflicts=violations(new),
+                  map_compile=target,host_GCC_entries=len(new),guard_test='passed',dtc_window=[hex(start),hex(length)],
+                  shim_arch='AArch64',shim_text_bytes=len(code),shim_text_sha256=digest(code),
+                  real_UEFI_map_verified=False,firmware_built=False,hardware_boot_verified=False),indent=2))
+          END_FILE
+          cat > shim.py <<'END_FILE'
+          """Assemble the preprocessed AArch64 shim offline using LLVM's integrated assembler."""
+          import ctypes as C, ctypes.util, sys
+          from pathlib import Path
+
+          def assemble(src, obj):
+              lib=C.CDLL(C.util.find_library('LLVM-19') or 'libLLVM.so.19.1')
+              P,S,I,N=C.c_void_p,C.c_char_p,C.c_int,C.c_size_t
+              def call(key,result,types,*args):
+                  fn=getattr(lib,'LLVM'+key)
+                  fn.argtypes,fn.restype=types,result
+                  return fn(*args)
+              for mode in ('TargetInfo','Target','TargetMC','AsmPrinter','AsmParser'):
+                  call('InitializeAArch64'+mode,None,[])
+              triple=b'aarch64-none-elf'
+              target=P()
+              error=S()
+              if call('GetTargetFromTriple',I,[S,C.POINTER(P),C.POINTER(S)],triple,C.byref(target),C.byref(error)):
+                  raise RuntimeError(error.value)
+              tm=call('CreateTargetMachine',P,[P,S,S,S,I,I,I],target,triple,b'generic',b'',2,0,0)
+              if not tm: raise RuntimeError('No AArch64 target')
+              mod=call('ModuleCreateWithName',P,[S],b'BootShim.S')
+              call('SetTarget',None,[P,S],mod,triple)
+              call('SetModuleInlineAsm2',None,[P,S,N],mod,src,len(src))
+              if call('TargetMachineEmitToFile',I,[P,P,S,I,C.POINTER(S)],tm,mod,str(obj).encode(),1,C.byref(error)):
+                  raise RuntimeError(error.value)
+              call('DisposeModule',None,[P],mod)
+              call('DisposeTargetMachine',None,[P],tm)
+          if __name__=='__main__':
+              assemble(Path(sys.argv[1]).read_bytes(),sys.argv[2])
+          END_FILE
+          cat > map.c <<'END_FILE'
+          #include <Library/MemoryMapLib.h>
+          extern int printf(const char *, ...);
+          int main(void) {
+            EFI_MEMORY_REGION_DESCRIPTOR *d;
+            UINT8 n;
+            GetMemoryMap(&d, &n);
+            if (!n || n > MAX_ARM_MEMORY_REGION_DESCRIPTOR_COUNT) return 1;
+            for (int i=0; i<n; ++i) {
+              if (d[i].HobOption == AddMem && d[i].ResourceType == SYS_MEM && d[i].MemoryType == Conv)
+                printf("%s %llx %llx\n", (const char *)d[i].Name,
+                       (unsigned long long)d[i].Address, (unsigned long long)d[i].Length);
+            }
+            return 0;
+          }
+          END_FILE
+          cat > sources.json <<'END_FILE'
+          {
+            "firmware/Platforms/OnePlus/caihongPkg/Library/MemoryMapLib/MemoryMapLib.c": "9ceefa772f797d879d2fa6afa95c147c07995a6b00ac832272139304083ed872",
+            "firmware/Platforms/OnePlus/caihongPkg/caihong.dsc": "d9ccadbfbee666dcda401a06e9cc66ea0e522d94dcea19d167eedcf81015baba",
+            "board.toml": "dd925e334675de0d1c79b17abc7cf7ec88b00871cb9c8a6810ba09be65d267b6",
+            "dts/opd2404.dts": "f2aacd5439bd6a3ab2fb6b7c9dc77a9ce5d3597223e5fa68b993614b954ddaa3"
+          }
+          END_FILE
+          cat > regions.txt <<'END_FILE'
+          # Arch device tree, addresses and lengths in hex. Zero-length row omitted.
+          ram 816e0000 320000
+          ram 81cf5000 b000
+          ram 81f20000 580000
+          ram e1bb0000 1dc50000
+          ram ffe00000 200000
+          ram 880000000 2fb00000
+          ram 8b0000000 9f00000
+          ram 8c0000000 140000000
+          ram 82800000 2000000
+          ram 84a00000 2100000
+          ram 9b09c000 4000
+          ram a3180000 31ca3000
+          ram d5100000 2b00000
+          res 81f00000 20000
+          res 9df00000 5280000
+          res 81c60000 20000
+          res 81c80000 75000
+          res 9b300000 800000
+          res 9ca00000 1400000
+          res 80e00000 400000
+          res 9c300000 700000
+          res 82600000 100000
+          res 9b09a000 2000
+          res d4e23000 2dd000
+          res 80000000 e00000
+          res 9b080000 10000
+          res 9b090000 a000
+          res ff800000 600000
+          res 8b400000 800000
+          res 86b00000 4900000
+          res 8bc00000 f400000
+          res 824a0000 100000
+          res 9de80000 80000
+          res 9de00000 80000
+          res 9b000000 80000
+          res 84800000 200000
+          res d7c00000 400000
+          res 81d00000 200000
+          res 9b0a0000 1e0000
+          res 9b2e0000 20000
+          res 9b280000 60000
+          res d8000000 800000
+          res 82700000 100000
+          res 9bb00000 800000
+          res 81a00000 260000
+          END_FILE
+          base64 --decode > offline-8g.patch <<'END_DIFF'
+          LS0tIGEvZmlybXdhcmUvUGxhdGZvcm1zL09uZVBsdXMvY2FpaG9uZ1BrZy9MaWJyYXJ5L01lbW9y
+          eU1hcExpYi9NZW1vcnlNYXBMaWIuYworKysgYi9maXJtd2FyZS9QbGF0Zm9ybXMvT25lUGx1cy9j
+          YWlob25nUGtnL0xpYnJhcnkvTWVtb3J5TWFwTGliL01lbW9yeU1hcExpYi5jCkBAIC0xLDMgKzEs
+          NiBAQAorI2lmICFkZWZpbmVkKENBSUhPTkdfOEdfT0ZGTElORV9URVNUKSB8fCBDQUlIT05HXzhH
+          X09GRkxJTkVfVEVTVCAhPSAxCisjZXJyb3IgIjhHQiBvZmZsaW5lIGV4cGVyaW1lbnQgb25seS4g
+          Tm8gZGV2aWNlIGZpcm13YXJlIGJ1aWxkLiIKKyNlbmRpZgogI2luY2x1ZGUgPExpYnJhcnkvTWVt
+          b3J5TWFwTGliLmg+CiAKIFNUQVRJQwpAQCAtNjUsNyArNjgsOCBAQAogICB7IlBhZFJlc2VydmVk
+          MTQiLCAgICAgICAgIDB4QTRGMDAwMDAsIDB4ODAwMCwgQWRkTWVtLCBNRU1fUkVTLCBVTkNBQ0hF
+          QUJMRSwgUmVzZXJ2LCBVTkNBQ0hFRF9VTkJVRkZFUkVEX1hOfSwKIAogI2lmZGVmIFBBRF9DQVBU
+          VVJFRF9SQU1fQkFOSwotICAvLyBTdG9jayB1c2FibGUgYmFua3MgYWZ0ZXIgc3VidHJhY3Rpbmcg
+          Zml4ZWQgRkRUIHJlc2VydmF0aW9ucyBhbmQgYWxsIHJlZ2lvbnMgYWJvdmUuCisgIC8vIE9mZmxp
+          bmU6IHJldGFpbiBvbmx5IHVwc3RyZWFtIFBhZFJhbSBlbnRyaWVzIGNvdmVyZWQgYnkgdGhpcyBB
+          cmNoIG1hcC4KKyAgLy8gMDYgaXMgcmVzZXJ2ZWQuIDEyIGlzIGJleW9uZCB0aGUgb2JzZXJ2ZWQg
+          aGlnaCBiYW5rLiBEbyBub3QgZXhwYW5kIDA5LzEwLgogICAvLyBSb3VuZCBib3VuZGFyaWVzIGlu
+          d2FyZCB0byB0aGUgbmF0aXZlIFhOVSBwYWdlIGdyYW51bGUuCiAgIHsiUGFkUmFtMDAiLCAgICAg
+          ICAgICAgMHgwODFDRjgwMDAsIDB4MDAwMDA4MDAwLCBBZGRNZW0sIFNZU19NRU0sIFNZU19NRU1f
+          Q0FQLCBDb252LCBXUklURV9CQUNLX1hOfSwKICAgeyJQYWRSYW0wMSIsICAgICAgICAgICAweDA4
+          MUYyMDAwMCwgMHgwMDA1ODAwMDAsIEFkZE1lbSwgU1lTX01FTSwgU1lTX01FTV9DQVAsIENvbnYs
+          IFdSSVRFX0JBQ0tfWE59LApAQCAtNzMsMTMgKzc3LDExIEBACiAgIHsiUGFkUmFtMDMiLCAgICAg
+          ICAgICAgMHgwQTMxODAwMDAsIDB4MDAxRDgwMDAwLCBBZGRNZW0sIFNZU19NRU0sIFNZU19NRU1f
+          Q0FQLCBDb252LCBXUklURV9CQUNLX1hOfSwKICAgeyJQYWRSYW0wNCIsICAgICAgICAgICAweDBB
+          NEYwODAwMCwgMHgwMDExRjgwMDAsIEFkZE1lbSwgU1lTX01FTSwgU1lTX01FTV9DQVAsIENvbnYs
+          IFdSSVRFX0JBQ0tfWE59LAogICB7IlBhZFJhbTA1IiwgICAgICAgICAgIDB4MEQzQTAwMDAwLCAw
+          eDAwMTQyMDAwMCwgQWRkTWVtLCBTWVNfTUVNLCBTWVNfTUVNX0NBUCwgQ29udiwgV1JJVEVfQkFD
+          S19YTn0sCi0gIHsiUGFkUmFtMDYiLCAgICAgICAgICAgMHgwRDdDMDAwMDAsIDB4MDAwNDAwMDAw
+          LCBBZGRNZW0sIFNZU19NRU0sIFNZU19NRU1fQ0FQLCBDb252LCBXUklURV9CQUNLX1hOfSwKICAg
+          eyJQYWRSYW0wNyIsICAgICAgICAgICAweDBGQzgwMDAwMCwgMHgwMDMwMDAwMDAsIEFkZE1lbSwg
+          U1lTX01FTSwgU1lTX01FTV9DQVAsIENvbnYsIFdSSVRFX0JBQ0tfWE59LAogICB7IlBhZFJhbTA4
+          IiwgICAgICAgICAgIDB4MEZGRTAwMDAwLCAweDAwMDIwMDAwMCwgQWRkTWVtLCBTWVNfTUVNLCBT
+          WVNfTUVNX0NBUCwgQ29udiwgV1JJVEVfQkFDS19YTn0sCiAgIHsiUGFkUmFtMDkiLCAgICAgICAg
+          ICAgMHg4ODAwMDAwMDAsIDB4MDJGNzAwMDAwLCBBZGRNZW0sIFNZU19NRU0sIFNZU19NRU1fQ0FQ
+          LCBDb252LCBXUklURV9CQUNLX1hOfSwKICAgeyJQYWRSYW0xMCIsICAgICAgICAgICAweDhCMDAw
+          MDAwMCwgMHgwMDVGMDAwMDAsIEFkZE1lbSwgU1lTX01FTSwgU1lTX01FTV9DQVAsIENvbnYsIFdS
+          SVRFX0JBQ0tfWE59LAogICB7IlBhZFJhbTExIiwgICAgICAgICAgIDB4OEMwMDAwMDAwLCAweDE0
+          MDAwMDAwMCwgQWRkTWVtLCBTWVNfTUVNLCBTWVNfTUVNX0NBUCwgQ29udiwgV1JJVEVfQkFDS19Y
+          Tn0sCi0gIHsiUGFkUmFtMTIiLCAgICAgICAgICAgMHhBMDAwMDAwMDAsIDB4MjAwMDAwMDAwLCBB
+          ZGRNZW0sIFNZU19NRU0sIFNZU19NRU1fQ0FQLCBDb252LCBXUklURV9CQUNLX1hOfSwKICNlbmRp
+          ZgogCiAgIC8vIE90aGVyIE1lbW9yeSBSZWdpb25zCi0tLSBhL2Zpcm13YXJlL1BsYXRmb3Jtcy9P
+          bmVQbHVzL2NhaWhvbmdQa2cvY2FpaG9uZy5kc2MKKysrIGIvZmlybXdhcmUvUGxhdGZvcm1zL09u
+          ZVBsdXMvY2FpaG9uZ1BrZy9jYWlob25nLmRzYwpAQCAtMjAsNyArMjAsNyBAQAogICBQTEFURk9S
+          TV9HVUlEICAgICAgICAgICAgICAgICAgPSAzRTVBN0M5MS04QjJELTRGNDYtOUExNS1DN0QwRTYy
+          RjRCODMKICAgUExBVEZPUk1fVkVSU0lPTiAgICAgICAgICAgICAgID0gMC4xCiAgIERTQ19TUEVD
+          SUZJQ0FUSU9OICAgICAgICAgICAgICA9IDB4MDAwMTAwMDUKLSAgREVGSU5FIFBBRF9QUk9CRV9S
+          RVNFVCAgICAgICAgID0gMAorICBERUZJTkUgUEFEX1BST0JFX1JFU0VUICAgICAgICAgPSAxCiAg
+          IERFRklORSBQQURfUFJPQkVfSEFSRFdBUkVfV0FUQ0hET0cgPSAwCiAgIERFRklORSBQQURfUFJP
+          QkVfSEFORE9GRl9XQVRDSERPRyA9IDAKICAgREVGSU5FIFBBRF9QUk9CRV9FWENFUFRJT05fUkVT
+          RVQgPSAwCkBAIC00NCw3ICs0NCw3IEBACiAgIERFRklORSBQQURfUFJPQkVfWE5VX1BBR0VTICAg
+          ICAgPSAwCiAgIERFRklORSBQQURfUFJPQkVfVVNCX0xPRyAgICAgICA9IDAKICAgREVGSU5FIFBB
+          RF9QUk9CRV9PVVRQVVQgICAgICAgID0gQnVpbGQvY2FpaG9uZ1Byb2JlUGtnCi0gIERFRklORSBQ
+          QURfUkFNRElTS19PTkxZICAgICAgICA9IDAKKyAgREVGSU5FIFBBRF9SQU1ESVNLX09OTFkgICAg
+          ICAgID0gMQogICBERUZJTkUgUEFEX0NIQVJHRVJfQURTUCAgICAgICAgPSAwCiAgIERFRklORSBQ
+          QURfVUZTX0JPT1QgICAgICAgICAgICA9IDAKICAgREVGSU5FIFBBRF9VRlNfU1RPQ0tfSEVBUCAg
+          ICAgICA9IDAKLS0tIGEvYm9hcmQudG9tbAorKysgYi9ib2FyZC50b21sCkBAIC04Niw3ICs4Niw4
+          IEBACiBbcGF5bG9hZC5hZHRdCiBjaGlwX2lkID0gIjYwNTAiCiB1bmlxdWVfY2hpcF9pZCA9ICJy
+          ZXF1aXJlZCIKLW93bmVkX21lbW9yeV9zaXplID0gIjB4MjAwMDAwMDAwIgorIyBPZmZsaW5lIDQg
+          R2lCIHRlc3Qgd2luZG93IG9ubHkuIFN0b3JhZ2UgYW5kIGtlcm5lbCBzZXR0aW5ncyByZW1haW4g
+          dW5xdWFsaWZpZWQuCitvd25lZF9tZW1vcnlfc2l6ZSA9ICIweDEwMDAwMDAwMCIKIG93bmVkX21l
+          bW9yeV9vdXRzaWRlX3JhbmdlcyA9IDY0CiAKIFthZHQucm9vdC5zdHJpbmddCi0tLSBhL2R0cy9v
+          cGQyNDA0LmR0cworKysgYi9kdHMvb3BkMjQwNC5kdHMKQEAgLTE1LDkgKzE1LDkgQEAKICAgICB9
+          OwogCiAgICAgLy8gUHJpbWFyeSBjb250aWd1b3VzIHdpbmRvdy4gRGFyd2luQm9vdCBhbHNvIGxp
+          c3RzIHRoZSBmcmVlIHJhbmdlcyBvdXRzaWRlIGl0LgotICAgIG1lbW9yeUBhMDAwMDAwMDAgewor
+          ICAgIG1lbW9yeUA5MDAwMDAwMDAgewogICAgICAgICBkZXZpY2VfdHlwZSA9ICJtZW1vcnkiOwot
+          ICAgICAgICByZWcgPSA8MHhhIDB4MCAweDIgMHgwPjsKKyAgICAgICAgcmVnID0gPDB4OSAweDAg
+          MHgxIDB4MD47CiAgICAgfTsKIH07CiAK
+          END_DIFF
+          command -v clang
+          python3 -B check.py board soc mu core | tee result.json
+          echo '### PASS · ARM64 memory table and BootShim' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Both memory tables matched the host under QEMU. The original had two conflicts. The candidate had none. No device or boot test.' >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat result.json >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

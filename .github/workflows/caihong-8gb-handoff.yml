@@ -1,0 +1,711 @@
+name: Caihong 8GB handoff
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/caihong-8gb-handoff.yml']
+permissions: {}
+jobs:
+  xnu:
+    outputs:
+      receipt: ${{ steps.probe.outputs.receipt }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      GIT_TERMINAL_PROMPT: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Get public source snapshots
+        run: |
+          set -euo pipefail
+          fetch_source() {
+            local repo="$1" rev="$2" dest="$3"
+            git init --quiet "$dest"
+            git -C "$dest" remote add origin "https://github.com/$repo.git"
+            git -C "$dest" fetch --no-tags --depth=1 origin "$rev"
+            git -C "$dest" checkout --quiet --detach FETCH_HEAD
+            test "$(git -C "$dest" rev-parse HEAD)" = "$rev"
+          }
+          fetch_source breezeczz/UniXNU-caihong d6e55af82d1837190fa1b8ce22e22ba328f6c66d board
+          fetch_source UniXNU/UniXNU 429d337ca53c8f88759710c4daf35bd6ff502f5f board/sources/UniXNU
+          fetch_source UniXNU/UniXNU-sm8550-common 23b2049fcd9e30356161def84231334fb55ecca9 board/sources/UniXNU-sm8550-common
+          fetch_source UniXNU/DarwinBoot 5243c68ec332a227fe3680cd5da6d5a0e127035c loader
+          test "$(git -C board/sources/UniXNU rev-parse HEAD:drivers/DarwinBoot)" = "$(git -C loader rev-parse HEAD)"
+          for part in dxe-console opd2404-window opd2404-log opd2404-handoff opd2404-watchdog opd2404-ram-aperture opd2404-display-watchdog; do
+            git -C loader apply "$PWD/board/firmware/patches/darwinboot-$part.patch"
+          done
+          # Public host fixtures only. Nothing from this repository is executed.
+          ref=c47c499ceeb150dc9306ece997b72ccffcb27d51
+          git init --quiet reference
+          git -C reference remote add origin https://github.com/UniXNU/UniXNU-sheng.git
+          git -C reference sparse-checkout set --no-cone '/scripts/policies/macos-27.3-26C5035r/'
+          git -C reference config remote.origin.promisor true
+          git -C reference config remote.origin.partialclonefilter blob:none
+          git -C reference fetch --no-tags --depth=1 --filter=blob:none origin "$ref"
+          git -C reference checkout --quiet --detach FETCH_HEAD
+          test "$(git -C reference rev-parse HEAD)" = "$ref"
+          test ! -e board/local.toml
+          printf '%s\n' '[[source]]' 'name = "sm8550"' 'kind = "soc"' 'local = "sources/UniXNU-sm8550-common"' > board/local.toml
+          echo '### Public source pins verified' >> "$GITHUB_STEP_SUMMARY"
+      - name: Prepare macOS host
+        run: |
+          set -euo pipefail
+          if test -d /Applications/Xcode_26.6.app/Contents/Developer; then
+            export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version | tee -a "$GITHUB_STEP_SUMMARY"
+          xcrun --sdk iphoneos --show-sdk-version
+          test "$(uname -m)" = arm64
+          for name in python@3.13 openssl@3 llvm lld cmake ninja unifdef dtc mtools; do
+            if ! brew list --versions "$name" 2>/dev/null | grep -q .; then brew install "$name"; fi
+          done
+          echo "$(brew --prefix python@3.13)/libexec/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          python_bin="$(brew --prefix python@3.13)/bin/python3.13"
+          test -x "$python_bin"
+          echo "PYTHON_BIN=$python_bin" >> "$GITHUB_ENV"
+          df -h .
+      - name: Restore the exact bounded DarwinBoot source
+        shell: bash
+        run: |
+          cd loader
+          python3 -I - <<'PY'
+          if not __debug__: raise SystemExit('Assertions required')
+          ALLOCATOR=r'''// Offline OPD2404 8GB profile. The advertised DRAM envelope is fixed.
+          // The managed window may shrink. No usable descriptor may cover either hole.
+          STATIC
+          BOOLEAN
+          PadMapValid (CONST VOID *Map, UINTN Size, UINTN Stride)
+          {
+            if (Map == NULL || Stride < sizeof (EFI_MEMORY_DESCRIPTOR) || Size == 0 ||
+                Size % Stride != 0 || (Stride & 7) != 0) { return FALSE; }
+            return DarwinWindowUsable (Map, Size, Stride, 0x8af700000ULL, 0x900000ULL) == 0 &&
+                   DarwinWindowUsable (Map, Size, Stride, 0x8b5f00000ULL, 0xa100000ULL) == 0;
+          }
+
+          STATIC
+          BOOLEAN
+          PadBounds (UINT64 Base, UINT64 Span, UINT64 Head)
+          {
+            return Base >= 0x880000000ULL && Base < 0xa00000000ULL &&
+                   (Base & (BLOCK_SIZE - 1)) == 0 &&
+                   Span >= 0x100000000ULL && Span <= 0x180000000ULL &&
+                   Span <= 0xa00000000ULL - Base && (Span & 0x1fffffffULL) == 0 &&
+                   Head > 0 && Head <= Span && (Head & (SIZE_16KB - 1)) == 0;
+          }
+
+          STATIC
+          EFI_STATUS
+          AllocateSpan (UINT64 ImageBytes, UINT64 *Window, UINT64 *Head, EFI_PHYSICAL_ADDRESS *Address)
+          {
+            EFI_MEMORY_DESCRIPTOR *Map;
+            EFI_STATUS Status;
+            UINTN Capacity, Size, Key, Stride;
+            UINT64 Candidate, Span, Required, Usable;
+
+            *Address = 0;
+            *Head = 0;
+            if (*Window != 0x180000000ULL || ImageBytes == 0 || ImageBytes > 0x180000000ULL ||
+                (ImageBytes & (SIZE_16KB - 1)) != 0) { return EFI_BAD_BUFFER_SIZE; }
+            Map = NULL;
+            Capacity = 0;
+            Status = GetMap (&Map, &Capacity, &Size, &Key, &Stride);
+            if (EFI_ERROR (Status)) { if (Map != NULL) { FreePool (Map); } return Status; }
+            if (!PadMapValid (Map, Size, Stride)) { FreePool (Map); return EFI_COMPROMISED_DATA; }
+            Status = EFI_OUT_OF_RESOURCES;
+            for (Span = *Window; Span >= 0x100000000ULL; Span -= 0x20000000ULL) {
+              Required = ImageBytes + DARWIN_WINDOW_RESERVE (Span);
+              if (Required > Span) { continue; }
+              Candidate = DarwinWindowStart (Map, Size, Stride, BLOCK_SIZE, 0, Required, Span,
+                                             MAX_UINT64, 0, &Usable);
+              if (!PadBounds (Candidate, Span, Required) || Usable < Required) { continue; }
+              Status = gBS->AllocatePages (AllocateAddress, EfiLoaderCode, EFI_SIZE_TO_PAGES (Required), &Candidate);
+              if (!EFI_ERROR (Status)) {
+                *Address = Candidate;
+                *Window = Span;
+                *Head = Required;
+                break;
+              }
+              if (Status != EFI_NOT_FOUND && Status != EFI_OUT_OF_RESOURCES) { break; }
+            }
+            FreePool (Map);
+            return Status;
+          }
+
+          '''
+          from pathlib import Path as P
+          import hashlib
+          base=P('DarwinBootPkg/Driver/DarwinBoot.c').read_text()
+          assert hashlib.sha256(base.encode()).hexdigest()=='652e9c9a4895ffd783211ac9fd981a3b8de2537bec189827361f81b8826532db'
+          s=base[:base.index('// End of the run of EfiConventionalMemory')]+ALLOCATOR+base[base.index('// The image behind the kernel:'):]
+          def change(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          change('UINTN *ExcludedCapacity, UINTN *InputsOffset)', 'UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *WindowOffset)')
+          change('ExcludedCapacity, InputsOffset))','ExcludedCapacity, InputsOffset, WindowOffset))')
+          change('&ExcludedCapacity, &InputsOffset)', '&ExcludedCapacity, &InputsOffset, &WindowOffset)')
+          change('  UINTN                           InputsOffset;', '  UINTN                           WindowOffset;\n  UINTN                           InputsOffset;')
+          change('  InputsOffset = MAX_UINTN;', '  WindowOffset = MAX_UINTN;\n  InputsOffset = MAX_UINTN;')
+          change('  UINTN  NameLength;', '  UINTN  NameLength;\n  UINTN  DramBase = MAX_UINTN;\n  UINTN  DramSize = MAX_UINTN;')
+          change('    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "darwinboot-memory-size")', '''    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "dram-base") == 0) {
+                if (Length != 8 || DramBase != MAX_UINTN) { return FALSE; }
+                DramBase = *Offset;
+              }
+              if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "dram-size") == 0) {
+                if (Length != 8 || DramSize != MAX_UINTN) { return FALSE; }
+                DramSize = *Offset;
+              }
+              if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "darwinboot-memory-size")''')
+          change('  if (MemoryCandidate != MAX_UINTN) {','''  if (Path == 1 && (DramBase == MAX_UINTN || DramSize == MAX_UINTN ||
+                U64 (Data + DramBase) != 0x880000000ULL || U64 (Data + DramSize) != 0x180000000ULL ||
+                MemoryCandidate == MAX_UINTN || ExcludedCandidate == MAX_UINTN || ExcludedLength != 1024)) {
+              return FALSE;
+            }
+            if (MemoryCandidate != MAX_UINTN) {
+              *WindowOffset = MemoryCandidate;''')
+          change('  if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }','''  if (WindowSize != 0x180000000ULL || WindowOffset == MAX_UINTN ||
+                ExcludedOffset == MAX_UINTN || ExcludedCapacity != 64 || OutsideCapacity != 64) {
+              Status = EFI_COMPROMISED_DATA;
+              goto Fail;
+            }''')
+          change('''  if (ExcludedOffset == MAX_UINTN) {
+              Status = AllocateWindow (&Kernel, WindowSize, &Address);
+              Allocated = WindowSize;
+            } else {''','  {')
+          change('''    HeadSize = ALIGN_VALUE (HeadPrefix + Layout.Used + DARWIN_WINDOW_RESERVE (WindowSize), EFI_PAGE_SIZE);
+              Status = AllocateSpan (WindowSize, HeadSize, &Address);''','''    if (Layout.Used > WindowSize - HeadPrefix) { Status = EFI_BAD_BUFFER_SIZE; goto Fail; }
+              Status = AllocateSpan (HeadPrefix + Layout.Used, &WindowSize, &HeadSize, &Address);''')
+          change('  if (Used > WindowSize - BLOCK_SIZE) {','''  if (!PadBounds (Address, WindowSize, HeadSize) || Used > HeadSize ||
+                HeadSize - Used < DARWIN_WINDOW_RESERVE (WindowSize) || Used > WindowSize - BLOCK_SIZE) {''')
+          change('  CopyMem ((VOID *)(UINTN)TreeAddress, Tree, TreeSize);','''  CopyMem ((VOID *)(UINTN)TreeAddress, Tree, TreeSize);
+            WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + WindowOffset), WindowSize);''')
+          change('  if (DarwinRunEnd (Map, MapSize, Stride, FALSE, Address, Address + HeadSize)', '''  if (!PadBounds (Address, WindowSize, HeadSize) || !PadMapValid (Map, MapSize, Stride) ||
+                Capacity != 64 || Args->PhysicalBase != Address || Args->MemorySize != WindowSize) { return FALSE; }
+            if (DarwinRunEnd (Map, MapSize, Stride, FALSE, Address, Address + HeadSize)''')
+          change('  Args->MemorySizeActual = WindowSize - Excluded;', '''  if (Excluded > WindowSize - HeadSize ||
+                (*Count != 0 && DarwinRangeBase (Table, 0) < Address + HeadSize)) { return FALSE; }
+            Args->MemorySizeActual = WindowSize - Excluded;''')
+          P('DarwinBootPkg/Driver/DarwinBoot.c').write_text(s)
+          assert hashlib.sha256(s.encode()).hexdigest()=='99d22c80bb53dc040aaf6023352da6a6518d521e97bf54efbed6edd767d6e64e'
+          PY
+      - name: Prelink and test the bounded loader on host
+        id: probe
+        run: |
+          set -euo pipefail
+          cd board/sources/UniXNU
+          "$PYTHON_BIN" -IB - <<'PY'
+          import os,sys,struct,json,traceback,re,subprocess
+          from pathlib import Path
+          root=Path.cwd()
+          report=Path(os.environ['GITHUB_STEP_SUMMARY'])
+          def note(s):
+              print(s,flush=True)
+              with report.open('a') as f: print(s+'\n',file=f)
+          def require(v,message):
+              if not v: raise RuntimeError(message)
+          def arm_macho(path,kind):
+              if not path.is_file(): return False
+              with path.open('rb') as f: h=f.read(32)
+              return len(h)==32 and struct.unpack_from('<II',h)==(0xfeedfacf,0x100000c) and struct.unpack_from('<I',h,12)[0]==kind
+          def diagnostics(ctx):
+              base=ctx.tree/'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
+              for rel in ['osfmk/DEVELOPMENT/startup.o','bsd/DEVELOPMENT/bsd_init.o']:
+                  obj=base/rel
+                  note(f'- {obj.name} — ARM64 object {arm_macho(obj,1)}, compile record {Path(str(obj)+".json").is_file()}')
+              stamp=ctx.work/'xnu-inputs.json'
+              if stamp.is_file():
+                  record=json.loads(stamp.read_text())
+                  note(f'- Prepared patches {len(record["patches"])} on XNU {record["commit"]}')
+              else: note('- XNU patch preparation unconfirmed')
+              storage=ctx.tree/'build/sheng-source-storage'
+              bundle=storage/'root-policies.bin'
+              if bundle.is_file():
+                  note(f'- Storage bundle produced — {bundle.stat().st_size} bytes')
+              note(f"- Compiled storage archive present — {(storage/'libShengSourceStorage.a').is_file()}")
+              return base
+          sys.path.insert(0,str(root/'scripts'))
+          from unixnu import cli,config,kernel,toolchain,patches,payload
+          import ctypes as ct, hashlib, tempfile, uuid
+          from unixnu import root_policies as rp
+          def verify_headers(ctx, package, vr, compiler_flags):
+              windows=('OS','SystemOS','App')
+              require(ctx.board['board']['os_profile']=='macos-27.3-26C5035r','unexpected profile')
+              require(ctx.board['ipsw']['build']=='26C5035r','unexpected OS build')
+              require([x['name'] for x in ctx.board['userdata']['windows']]==list(windows),'unexpected policy set')
+              require(ctx.config['XNU_SOURCE_STORAGE_TABLES']=='userdata','full manifests required')
+              require(not any(os.environ.get(k) for k in ['UNIXNU_PAD_DIRECT_UFS','UNIXNU_SOURCE_STORAGE_POLICIES','XNU_SOURCE_STORAGE_POLICIES']),'unexpected override')
+              pins={
+                  'App/manifest.header.bin': 'eb664a311ff241fbc872b5e236210871b3c16132b518dced828cc00345e4e79a',
+                  'App/trusted-key.bin': '896b32469a0214eae0b6384e100a6f9734503dce6816371988d02f2690dfe4fd',
+                  'App/verification.json': '05491e3f04325e32671189d478c247ac7531b7f5d839663f547487e22e522b61',
+                  'OS/manifest.header.bin': '188e216dce72bc77a9b76b600d981a7a5097f99ae7182349c54ee4614b55ba2e',
+                  'OS/trusted-key.bin': '896b32469a0214eae0b6384e100a6f9734503dce6816371988d02f2690dfe4fd',
+                  'OS/verification.json': '93e88b6b22fcec735ce243cd444d9dde396df9a68d23444c3bda8c870651792b',
+                  'SystemOS/manifest.header.bin': 'a44b8eef880e9f6129cdff7cba916233fb15e4667e2ba7fede61820abece9600',
+                  'SystemOS/trusted-key.bin': '896b32469a0214eae0b6384e100a6f9734503dce6816371988d02f2690dfe4fd',
+                  'SystemOS/verification.json': '31a3b2b5e022980dfd2f6b74754592440df847ff5f8910ce760229fdf6da5d77',
+              }
+              for name,digest in pins.items():
+                  file=package/name
+                  require(file.is_file() and not file.is_symlink() and hashlib.sha256(file.read_bytes()).hexdigest()==digest,'fixture mismatch '+name)
+              with tempfile.TemporaryDirectory() as d:
+                  dylib=Path(d)/'verify.dylib'
+                  subprocess.run(['cc','-O2','-fPIC','-I',vr/'include',vr/'src/verified_root.c',vr/'tests/openssl_provider.c',
+                                  *compiler_flags,'-lcrypto','-o',dylib],check=True)
+                  lib=ct.CDLL(str(dylib))
+                  fn=lib.vr_host_open_header
+                  fn.argtypes=[ct.c_char_p,ct.c_size_t,ct.c_char_p,ct.c_uint64,ct.POINTER(rp.View)]
+                  fn.restype=ct.c_int
+                  checked={}
+                  for window in windows:
+                      base=package/window
+                      record=json.loads((base/'verification.json').read_text())
+                      digest=ctx.board['root'][window.lower()+'_image_sha256']
+                      identity=ctx.board['root'][window.lower()+'_volume_uuid']
+                      parts=rp.validate(base,digest,identity,full=False)
+                      header=parts['manifest.header.bin']
+                      public=parts['trusted-key.bin']
+                      v=rp.View()
+                      status=fn(header,len(header),public,1,ct.byref(v))
+                      require(status==0 and not v.hashes,'header signature check failed '+window)
+                      require(v.image_bytes==record['image_bytes'] and v.block_count==record['blocks_verified']
+                              and v.generation==record['generation']==1 and bytes(v.image_sha256).hex()==digest
+                              and bytes(v.volume_uuid)==uuid.UUID(identity).bytes,'signed fields differ '+window)
+                      checked[window]=header
+                      note('- '+window+' — signed header and profile match')
+                  require(len({(package/w/'trusted-key.bin').read_bytes() for w in windows})==1,'different public keys')
+              return checked
+
+          def select_link_profile(ctx):
+              # Build the board's existing verified storage library for symbol resolution.
+              # No direct UFS boot, display payload, automatic storage start or trust changes.
+              cfg=ctx.need_config()
+              require(cfg.get('XNU_NATIVE_LEGACY_DISPLAY') is False,'unexpected display selection')
+              require(not any(cfg.get(k) for k in ('XNU_NATIVE_UFS','XNU_OWNER_DATA_MOUNT','XNU_OWNER_ROOT_TRUST','XNU_VERIFIED_ROOT_PROBE')),'unexpected storage profile')
+              linker=cfg['XNU_EXTRA_LD_ARCHIVES']
+              require('libPadKernelSupport.a' in linker and 'ShengSourceStorage' not in linker,'unexpected archive config')
+              require('XNU_SOURCE_STORAGE' not in cfg['XNU_EXTRA_CFLAGS'],'unexpected storage startup macro')
+              extra=linker+' -Wl,-force_load,{tree}/build/sheng-source-storage/libShengSourceStorage.a'
+              # Use the upstream standalone component recipe instead of the optional
+              # display bundle, which requires an independent graphics SDK and system inputs.
+              spec=ctx.board['kernel']
+              key='AppleKeyStoreState'
+              display='build_pad_display.py'
+              require(spec['embedded_components'].get(key)==display and spec['archives'].count(display)==1,'unexpected display recipe')
+              del spec['embedded_components'][key]
+              spec['archives'][spec['archives'].index(display)]='component:'+key
+              updated=ctx.config_path.read_text()+'\nCONFIG_XNU_SOURCE_STORAGE=y\nCONFIG_XNU_OWNER_ROOT_AUDIT=y\nCONFIG_XNU_EXTRA_LD_ARCHIVES='+json.dumps(extra)+'\n'
+              ctx.config_path.write_text(updated)
+              new=ctx.need_config()
+              require({k for k in set(cfg)|set(new) if cfg.get(k)!=new.get(k)}=={'XNU_EXTRA_LD_ARCHIVES','XNU_SOURCE_STORAGE','XNU_OWNER_ROOT_AUDIT'},'unexpected config difference')
+              require(not new.get('XNU_OWNER_ROOT_TRUST') and not new.get('XNU_NATIVE_UFS') and not new.get('XNU_OWNER_DATA_MOUNT'),'unsafe config change')
+              note('- Link source storage and compile audit fields. Direct UFS, Data mount, and trust override remain off.')
+          def stage_headers(ctx, package, vr, flags):
+              build=ctx.tree/'build'
+              dest=build/'verified-root-26C5035r'
+              require(not dest.exists() and not dest.is_symlink(),'refusing to replace build inputs')
+              require(not any((build/('verified-root-'+w)).exists() for w in ('OS','SystemOS','App')),'local policy inputs present')
+              headers=verify_headers(ctx,package,vr,flags)
+              dest.mkdir()
+              for name in headers:
+                  target=dest/name
+                  target.mkdir()
+                  for file in ('manifest.header.bin','trusted-key.bin','verification.json'):
+                      original=package/name/file
+                      with (target/file).open('xb') as f: f.write(original.read_bytes())
+              require(verify_staged(ctx,dest,headers),'stage validation failed')
+              return headers
+
+          def verify_staged(ctx,dest,headers):
+              for name,header in headers.items():
+                  digest=ctx.board['root'][name.lower()+'_image_sha256']
+                  volume=ctx.board['root'][name.lower()+'_volume_uuid']
+                  data=rp.validate(dest/name,digest,volume,full=False)
+                  if data['manifest.header.bin']!=header: return False
+              return True
+
+          def match_bundle(ctx,headers):
+              data=(ctx.tree/'build/sheng-source-storage/root-policies.bin').read_bytes()
+              expected=32+16*len(headers)+sum(map(len,headers.values()))
+              require(len(data)==expected and struct.unpack_from('<8sQQQ',data)==(b'VROOTB01',1,len(headers),expected),'unexpected bundle header')
+              cursor=32+16*len(headers)
+              for index,(window,header) in enumerate(headers.items()):
+                  off,n=struct.unpack_from('<QQ',data,32+16*index)
+                  require(off==cursor and n==len(header) and data[off:off+n]==header,'unexpected policy record '+window)
+                  cursor+=n
+              return len(data)
+          board=root.parents[1]
+          flags=['-D',str(board),'--os','macos-27.3-26C5035r','--out',str(root/'out'),'-j','3']
+          def context(args):
+              return config.Context(cli.parser().parse_args(args+flags))
+          def check_8g_adt(ctx):
+              # Synthetic test only. Keep the compiled kernel's upstream inputs unchanged.
+              import copy
+              from unixnu import devicetree as dt
+              # Published board sources only. Check the unmodified direct-storage path stays excluded.
+              payload_src=(board/'scripts/build_pad_storage_payload.py').read_text()
+              ufs_src=(board/'package/DirectUfsData.inc').read_text()
+              span=re.search(r'if high - upper_start != (0x[0-9a-fA-F]+):',payload_src)
+              last=re.search(r'constexpr uint64_t kPadDataLast = ([0-9]+);',ufs_src)
+              require(span and last and 'gPadDataLast != kPadDataLast' in ufs_src,'review upstream direct-storage profile')
+              observed_high_span=0xa00000000-0x880000000
+              require(observed_high_span<int(span[1],0) and int(last[1])>=((256<<30)//4096),'direct storage assumptions changed, review separately')
+              note('- Direct UFS excluded. The upstream high-bank span and fixed last Data LBA exceed this model. No GPT or disk image.')
+              original=(board/'dts/opd2404.dts').read_text()
+              require(hashlib.sha256(original.encode()).hexdigest()=='f2aacd5439bd6a3ab2fb6b7c9dc77a9ce5d3597223e5fa68b993614b954ddaa3','DTS changed')
+              spec=copy.deepcopy(ctx.board)
+              opts=spec['payload']['adt']
+              require(int(opts['owned_memory_size'],0)==0x200000000,'unexpected baseline window')
+              base,size=0x900000000,0x100000000
+              # 4 GiB inside the retained PadRam11 range. Separate from Android DTB.
+              require(0x8c0000000<=base and base+size<=0xa00000000,'outside candidate bank')
+              opts['owned_memory_size']=hex(size)
+              with tempfile.TemporaryDirectory() as td:
+                  dts=Path(td)/'test.dts'
+                  dtb=dts.with_suffix('.dtb')
+                  dts.write_text(original.replace('memory@a00000000','memory@900000000').replace('<0xa 0x0 0x2 0x0>','<0x9 0x0 0x1 0x0>'))
+                  subprocess.run(['dtc','-I','dts','-O','dtb','-o',dtb,'-i',board/'sources/UniXNU-sm8550-common/dts',dts],check=True)
+                  blob=dt.generate(dtb,spec,unique_chip_id='1')
+                  # Second synthetic tree. Its aperture includes holes and requires an exclusion table.
+                  spec['payload']['adt'].update(owned_memory_size='0x180000000',owned_memory_excluded_ranges=64)
+                  dts.write_text(original.replace('memory@a00000000','memory@880000000').replace('<0xa 0x0 0x2 0x0>','<0x8 0x80000000 0x1 0x80000000>'))
+                  subprocess.run(['dtc','-I','dts','-O','dtb','-o',dtb,'-i',board/'sources/UniXNU-sm8550-common/dts',dts],check=True)
+                  split=dt.generate(dtb,spec,unique_chip_id='1')
+              # Decode the generated ADT independently. Never log or export the blob.
+              def read(i,level):
+                  n,k=struct.unpack_from('<II',blob,i)
+                  require(0<n<=512 and k<=512 and level<32,'invalid ADT')
+                  i+=8
+                  props,children={},{}
+                  for _ in range(n):
+                      raw,length=struct.unpack_from('<32sI',blob,i)
+                      i+=36
+                      key=raw.rstrip(b'\0').decode()
+                      require(key not in props and i+length<=len(blob),'invalid ADT property')
+                      props[key]=blob[i:i+length]
+                      i+=(length+3)&~3
+                  for _ in range(k):
+                      name,p,c,i=read(i,level+1)
+                      require(name not in children,'duplicate child')
+                      children[name]=(p,c)
+                  return props['name'].rstrip(b'\0').decode(),props,children,i
+              name,_,nodes,end=read(0,0)
+              require(name=='device-tree' and end==len(blob),'unexpected ADT boundary')
+              chosen=nodes['chosen'][0]
+              for key,value in [('dram-base',base),('dram-size',size),('darwinboot-memory-size',size)]:
+                  require(chosen[key]==struct.pack('<Q',value),'unexpected ADT '+key)
+              require(chosen['darwinboot-memory-outside']==bytes(64*16),'unexpected outside slots')
+              require(len(nodes['cpus'][1])==8,'unexpected CPU count')
+              note('### PASS — separate synthetic 8 GB ADT, 4 GiB primary window, 8 CPU nodes, 64 empty range slots. Not a device test.')
+              return blob,split
+          HEADER=r'''// Host-only declarations used by the pinned loader's pure functions.
+          #include <stdint.h>
+          #include <stddef.h>
+          #include <string.h>
+          typedef uint8_t UINT8, BOOLEAN;
+          typedef uint32_t UINT32;
+          typedef uint64_t UINT64;
+          typedef size_t UINTN, EFI_STATUS;
+          typedef char CHAR8;
+          #define VOID void
+          #define CONST const
+          #define STATIC static
+          #define TRUE 1
+          #define FALSE 0
+          #define MAX_UINT64 UINT64_MAX
+          #define MAX_UINTN SIZE_MAX
+          #define EFI_SUCCESS 0
+          #define EFI_LOAD_ERROR 1
+          #define EFI_UNSUPPORTED 2
+          #define EFI_ERROR(x) ((x)!=0)
+          #define MIN(a,b) ((a)<(b)?(a):(b))
+          #define MAX(a,b) ((a)>(b)?(a):(b))
+          #define ALIGN_VALUE(x,a) (((x)+(a)-1)&~((UINT64)(a)-1))
+          #define EFI_PAGE_SIZE 4096ULL
+          #define EFI_PAGE_MASK 4095ULL
+          #define SIZE_16KB 16384ULL
+          #define SIZE_2MB 0x200000ULL
+          #define SIZE_32MB 0x2000000ULL
+          #define SIZE_256MB 0x10000000ULL
+          #define ZeroMem(p,n) memset(p,0,n)
+          #define CompareMem memcmp
+          #define AsciiStrCmp strcmp
+          #define ScanMem8(p,n,b) memchr(p,b,n)
+          static BOOLEAN IsZeroBuffer(const UINT8 *p,UINTN n){while(n--) if(*p++) return 0; return 1;}
+          static UINT64 ReadUnaligned64(const void *p){UINT64 x; memcpy(&x,p,8);return x;}
+          static UINT32 ReadUnaligned32(const void *p){UINT32 x; memcpy(&x,p,4);return x;}
+          static void WriteUnaligned64(void *p,UINT64 x){memcpy(p,&x,8);}
+          enum { EfiReservedMemoryType,EfiLoaderCode,EfiLoaderData,EfiBootServicesCode,EfiBootServicesData,EfiRuntimeServicesCode,EfiRuntimeServicesData,EfiConventionalMemory };
+          typedef struct { UINT32 Type; UINT64 PhysicalStart,VirtualStart,NumberOfPages,Attribute; } EFI_MEMORY_DESCRIPTOR;
+          #include "MemoryWindow.h"
+          #include "WindowSize.h"
+          '''
+          WRAPPER=r'''int test(const UINT8 *file,UINTN size,UINT64 extra,const UINT8 *tree,UINTN n,EFI_MEMORY_DESCRIPTOR *data,UINTN length,UINTN reject,
+                   EFI_MEMORY_DESCRIPTOR *late,UINTN latebytes,UINT64 *out){
+            UINTN off=0,rd=MAX_UINTN,tc=MAX_UINTN,add=MAX_UINTN,pol=MAX_UINTN,in=MAX_UINTN,exc=MAX_UINTN,wo=MAX_UINTN;
+            UINTN cap=0,ext=MAX_UINTN,slots=0,count=0;
+            BOOLEAN packed=FALSE;
+            UINT64 w=0,p=0,h=0;
+            if(!AdtNode(tree,n,&off,0,3,&rd,&tc,&add,&pol,&w,&packed,&exc,&cap,&in,&wo)||off!=n||
+               !FindOutsideTable(tree,n,&ext,&slots)||slots!=64||cap!=64||wo==MAX_UINTN) return 10;
+            KERNEL k;
+            LAYOUT l;
+            if(!size || size>KERNEL_LIMIT || ParseKernel(file,size,&k)!=EFI_SUCCESS || U32(file+12)!=12) return 12;
+            UINT64 prefix=k.Base&(BLOCK_SIZE-1);
+            PlaceImage(BLOCK_SIZE+prefix,&k,n,0,0,0,extra,&l);
+            UINT64 image=prefix+l.Used;
+            calls=0;failures=reject;map=data;bytes=length;
+            EFI_STATUS status=AllocateSpan(image,&w,&h,&p);
+            out[0]=calls;
+            if(status!=EFI_SUCCESS) return (p||h)?99:(int)status;
+            UINT64 holes[128],outside[128],other;
+            DARWIN_BOOT_ARGS args={w,p,0};
+            if(!DescribeWindow(late,latebytes,48,p,w,h,(UINT8*)holes,64,&args,&count)) return 11;
+            DarwinOutsideRanges(late,latebytes,48,p,w,SIZE_16KB,SIZE_16KB,(UINT8*)outside,64,&other);
+            out[1]=p;out[2]=w;out[3]=h;out[4]=args.MemorySizeActual;out[5]=count;out[6]=wo;
+            if(!PadBounds(p,w,h) || image>h || h-image<DARWIN_WINDOW_RESERVE(w)) return 13;
+            PlaceImage(p+prefix,&k,n,0,0,0,extra,&l);
+            if(prefix+l.Used!=image || p+prefix+k.Entry-k.Base>=l.Args) return 14;
+            out[7]=prefix;out[8]=l.Used;out[9]=k.Count;out[10]=l.Tree-p;
+            memcpy(out+11,holes,sizeof(holes));
+            return 0;
+          }
+          '''
+          def loader_test(trees,output):
+              # The C sources are taken from the same pinned, patched loader as the offline UEFI.
+              src=board.parent/'loader/DarwinBootPkg/Driver'
+              def pinned(path,digest):
+                  data=path.read_bytes()
+                  require(hashlib.sha256(data).hexdigest()==digest,'source mismatch '+path.name)
+                  return data.decode()
+              c=pinned(src/'DarwinBoot.c','99d22c80bb53dc040aaf6023352da6a6518d521e97bf54efbed6edd767d6e64e').splitlines(True)
+              pinned(src/'WindowSize.h','570f61b7ecb4870a561f1fc5ee27972a8da188df08446dc5e6b17dae08460233')
+              pinned(src/'MemoryWindow.h','833d60623dfe9c4ecd09fcb2653a7b68c64b4787f0a45e2a6b9526ce2b5046da')
+              lines=(src/'LoaderInputs.h').read_text().splitlines(True)
+              defines=''.join(line for line in lines if line.startswith(('#define DARWIN_INPUT_COUNT ', '#define DARWIN_INPUT_RECORD_SIZE ')))
+              mock=r'''
+          #define EFI_BAD_BUFFER_SIZE 3
+          #define EFI_COMPROMISED_DATA 4
+          #define EFI_OUT_OF_RESOURCES 5
+          #define EFI_NOT_FOUND 6
+          #define AllocateAddress 2
+          #define EFI_SIZE_TO_PAGES(x) (((x)+4095)>>12)
+          #define FreePool(x) ((void)(x))
+          typedef UINT64 EFI_PHYSICAL_ADDRESS;
+          typedef struct { UINT64 MemorySize, PhysicalBase, MemorySizeActual; } DARWIN_BOOT_ARGS;
+          static EFI_MEMORY_DESCRIPTOR *map;
+          static UINTN bytes, failures, calls;
+          static EFI_STATUS GetMap(EFI_MEMORY_DESCRIPTOR **m,UINTN *cap,UINTN *size,UINTN *key,UINTN *stride){
+            *m=map; *cap=*size=bytes; *key=0; *stride=48; return EFI_SUCCESS;
+          }
+          static EFI_STATUS alloc(int mode,int type,UINTN n,UINT64 *p){
+            ++calls;
+            if(mode!=AllocateAddress||type!=EfiLoaderCode||!n||!p) return EFI_COMPROMISED_DATA;
+            return calls<=failures?EFI_NOT_FOUND:EFI_SUCCESS;
+          }
+          struct service { EFI_STATUS (*AllocatePages)(int,int,UINTN,UINT64*); };
+          static struct service mock={alloc}, *gBS=&mock;
+              '''
+              code=HEADER+defines+mock+''.join(''.join(c[a-1:b]) for a,b in [(28,63),(90,91),(156,455),(507,644)])+WRAPPER
+              mem=pinned(board/'firmware/Platforms/OnePlus/caihongPkg/Library/MemoryMapLib/MemoryMapLib.c','9ceefa772f797d879d2fa6afa95c147c07995a6b00ac832272139304083ed872')
+              # Only model the three retained high banks. Never count the DXE heap as free.
+              banks=[(int(a,16),int(n,16)) for a,n in re.findall(r'"PadRam(?:09|10|11)",\s*(0x\w+),\s*(0x\w+), AddMem, SYS_MEM, SYS_MEM_CAP, Conv',mem)]
+              require(banks==[(0x880000000,0x2f700000),(0x8b0000000,0x5f00000),(0x8c0000000,0x140000000)],'high banks differ')
+              with tempfile.TemporaryDirectory() as td:
+                  host=Path(td)/'host.c'
+                  host.write_text(code)
+                  so=host.with_suffix('.dylib')
+                  subprocess.run(['cc','-O2','-std=c11','-Wall','-Werror','-fPIC','-dynamiclib' if sys.platform=='darwin' else '-shared','-I',src,host,'-o',so],check=True)
+                  fn=ct.CDLL(str(so)).test
+                  u=ct.c_uint64
+                  ptr=[ct.c_char_p,ct.c_size_t]
+                  fn.argtypes=ptr+[u]+ptr*2+[u]+ptr+[ct.POINTER(u)]
+                  fn.restype=ct.c_int
+                  file=output.read_bytes()
+                  plain,tree=trees
+                  M=1<<20
+                  def desc(a,n,kind=7):
+                      return struct.pack('<I4xQQQQ8x',kind,a,0,n//4096,0)
+                  full=b''.join(desc(a,n) for a,n in banks)
+                  base=0x880000000
+                  def trial(blob=tree,deny=0,extra=0,late=full,expected=0,kernel=file):
+                      r=(u*139)()
+                      rc=fn(kernel,len(kernel),extra,blob,len(blob),full,len(full),deny,late,len(late),r)
+                      require(rc==expected,f'host handoff status {rc}, expected {expected}')
+                      if rc:return
+                      calls,addr,win,head,actual,count,off,prefix,used,segs,treeoff=r[:11]
+                      require(calls==deny+1 and win==(6144-512*deny)*M and (addr&(32*M-1))==0,'window selection')
+                      require(base<=addr and addr+win<=0xa00000000 and any(a<=addr and addr+head<=a+n for a,n in banks),'address bounds')
+                      require(head==prefix+used+win//64 and treeoff+len(blob)<=head and segs>0,'handoff placement')
+                      require(blob[off-36:off-4].rstrip(b'\0')==b'darwinboot-memory-size','wrong size field')
+                      copy=bytearray(blob)
+                      struct.pack_into('<Q',copy,off,win)
+                      def prop(key):
+                          key=struct.pack('<32sI',key.encode(),8)
+                          require(copy.count(key)==1,'ambiguous ADT property')
+                          return struct.unpack_from('<Q',copy,copy.index(key)+36)[0]
+                      require([prop(k) for k in ('dram-base','dram-size','darwinboot-memory-size')]==[base,6144*M,win],'ADT disagreement')
+                      gaps=[]
+                      cursor=addr
+                      for kind,a,_,pages,_ in struct.iter_unpack('<I4xQQQQ8x',late):
+                          x,y=max(a,addr),min(a+pages*4096,addr+win)
+                          if kind not in [7,1,2] or x>=y:continue
+                          if x>cursor:gaps.append((cursor,x-cursor))
+                          cursor=y
+                      if cursor<addr+win:gaps.append((cursor,addr+win-cursor))
+                      require([(r[11+2*i],r[12+2*i]) for i in range(count)]==gaps and actual==win-sum(n for a,n in gaps),'final map disagreement')
+                      require(all((a&~16383)>=addr+head for a,n in gaps),'XNU page touches head')
+                      return head,actual,segs
+                  trial(blob=plain,expected=10)
+                  trial(kernel=file[:31],expected=12)
+                  trial(deny=5,expected=6)
+                  trial(late=desc(base,M,4)+desc(base+M,758*M)+full[48:],expected=11)
+                  trial(late=full+desc(base+760*M,M),expected=11)
+                  normal,stress=[[trial(deny=d,extra=x) for d in range(5)] for x in (0,208*M)]
+                  head,actual,segs=normal[0]
+                  require(actual==5974*M and stress[0][0]==head+208*M,'stress or RAM accounting')
+                  late=desc(base,head,1)+desc(base+head,759*M-head)+full[48:]
+                  require(trial(late=late)==normal[0],'loader page ownership')
+                  late=desc(base,head,1)+desc(base+head,16384,4)+desc(base+head+16384,759*M-head-16384)+full[48:]
+                  require(trial(late=late)[1]==actual-16384,'late reservation not excluded')
+                  receipt=f'HOST-ONLY seg={segs} head={head} stress={stress[0][0]} ram={actual} fit=10 reject=5 late=2'
+                  note('### PASS — '+receipt)
+                  note('Synthetic EFI services and maps. No kernel or firmware entry, no device image.')
+                  return receipt
+          def verify_prelink(ctx,native,output):
+              require(output==ctx.work/'kernel/kernel.macho' and output.is_file(),'missing prelinked kernel')
+              receipt=json.loads(output.with_suffix('.json').read_text())
+              require(receipt['mapping_complete'] is True and not receipt['missing'] and not receipt['stubbed']
+                      and receipt['allow_missing'] is False and receipt['stub_symbol'] is None,'strict prelink criteria not met')
+              require(receipt['format']=='MH_FILESET' and receipt['candidate_written'] is True
+                      and receipt['candidate_bytes']==output.stat().st_size,'candidate record inconsistent')
+              require(receipt['inputs']['kernelcache_sha256']==ctx.board['kernel']['prelink']['kernelcache_sha256'],'wrong cache receipt')
+              require(receipt['loadable'] is False and receipt['runtime_qualified'] is False,'unexpected runtime qualification')
+              note('- Upstream reports loadable=false, runtime_qualified=false')
+              require(arm_macho(output,0xc),'expected ARM64 MH_FILESET')
+              for path,pin in [(native,receipt['inputs']['native_sha256']),(output,receipt['candidate_sha256'])]:
+                  with path.open('rb') as f:
+                      digest=hashlib.file_digest(f,'sha256').hexdigest()
+                  require(pin==digest,'digest differs from prelink receipt')
+                  note(f'- {path.name} {path.stat().st_size} bytes, SHA256 {digest}')
+              note('### PASS — strict prelink, no missing or stubbed symbols. Hardware untested.')
+          stage='configuration'
+          ctx=None
+          try:
+              cli.cmd_defconfig(context(['defconfig','opd2404_macos_defconfig']))
+              ctx=context(['build','kernel'])
+              ctx.refuse_example()
+              cfg=ctx.need_config()
+              require(ctx.board['arch']['page_size']==16384 and cfg.get('XNU_NATIVE_UFS') is False and not cfg.get('XNU_OWNER_DATA_MOUNT'),'unexpected board profile')
+              select_link_profile(ctx)
+              payload.check_data_input(ctx,None)
+              note('### Caihong — compile only, shared baseline, no device image')
+              stage='offline 8 GB ADT check'
+              trees=check_8g_adt(ctx)
+              stage='fetch and assemble'
+              modules=cli.prepare(ctx,['kernel'])
+              stage='source checks'
+              vr=ctx.tree/'kits/VerifiedRoot'
+              vr_id=subprocess.check_output(['git','-C',vr,'rev-parse','HEAD'],text=True).strip()
+              require(vr_id=='974f043d0c71ba2e60331483a41c6c6d35274ee3','VerifiedRoot revision mismatch')
+              names=patches.plan(ctx,modules)
+              note(f'- Patches listed {len(names)}')
+              require(len(names)==163,'unexpected patch series')
+              rev=subprocess.check_output(['git','-C',modules['refer','xnu'].path,'rev-parse','HEAD'],text=True).strip()
+              require(rev=='ac9718fb1af618d5ce8678d0dc6e8a58f252216f','unexpected XNU revision')
+              stage='signature verification for public build fixtures only'
+              prefix=Path(subprocess.check_output(['brew','--prefix','openssl@3'],text=True).strip())
+              package=board.parent/'reference/scripts/policies/macos-27.3-26C5035r'
+              headers=stage_headers(ctx,package,vr,['-dynamiclib','-I',prefix/'include','-L',prefix/'lib','-Wl,-rpath,'+str(prefix/'lib')])
+              note('### PASS — 3 signed headers checked for CI only, no image blocks verified')
+              stage='kernel source preflight'
+              kernel.preflight(ctx)
+              stage='XNU compile and archives'
+              note('- Kernel source preflight completed')
+              with toolchain.environment(ctx):
+                  kernel.build(ctx,modules)
+              stage='storage archive output'
+              count=match_bundle(ctx,headers)
+              note(f'- Storage policy bundle verified — {count} bytes')
+              stage='native output check'
+              native=ctx.tree/ctx.board['kernel']['prelink']['kernel']
+              require(arm_macho(native,2),'missing native ARM64 Mach-O executable')
+              note('### PASS — native kernel linked')
+              stage='qualified KernelCache'
+              pin=ctx.board['kernel']['prelink']['kernelcache_sha256']
+              require(ctx.board['ipsw']['build']=='26C5035r' and ctx.board['ipsw']['url'].startswith('https://updates.cdn-apple.com/'),'unexpected OS input')
+              require(pin=='d1003b5143ffd88439b4d45b6017f587171cfe6855660bed05370a2ea5db9fe9','unexpected OS input pin')
+              from unixnu import ipsw
+              source=ipsw.Ipsw(ctx,spec=ctx.board['ipsw']['url'])
+              try:
+                  _,member,compressed=source.info('KernelCache')
+                  require(0<member<=512*1024**2 and 0<compressed<=512*1024**2,'unexpected input size')
+                  checked=ipsw.kernelcache(ctx,source)
+              finally:
+                  source.zip.close()
+                  source.stream.close()
+              with checked.open('rb') as f:
+                  require(hashlib.file_digest(f,'sha256').hexdigest()==pin,'unexpected KernelCache digest')
+              note(f'- Original KernelCache verified {checked.stat().st_size} bytes')
+              ctx.args.kernelcache=str(checked)
+              require(not ctx.args.skip_prelink,'strict prelink required')
+              stage='strict prelink'
+              with toolchain.environment(ctx):
+                  output=kernel.prelink(ctx)
+              stage='prelink receipt'
+              verify_prelink(ctx,native,output)
+              stage='DarwinBoot layout on host'
+              receipt=loader_test(trees,output)
+              with open(os.environ['GITHUB_OUTPUT'],'a') as f:print('receipt='+receipt,file=f)
+          except Exception as e:
+              with open(os.environ['GITHUB_OUTPUT'],'a') as f:print('receipt=STOP-'+re.sub('[^a-zA-Z0-9]+','-',stage),file=f)
+              note('### STOP — '+stage)
+              # Keep only short text diagnostics. No source, images, credentials or logs uploaded as artifacts.
+              safe=lambda s: re.sub(r'https?://\S+', '[url]',s).replace(chr(96),"'")[:240]
+              note('    '+safe(type(e).__name__))
+              for line in str(e).splitlines()[:6]: note('    '+safe(line))
+              if ctx is not None:
+                  failed=ctx.work/'kernel/kernel.failed.json'
+                  if failed.is_file():
+                      data=json.loads(failed.read_text())
+                      for label in ('mapping_complete','missing','stubbed','allow_missing','loadable'):
+                          note('    '+label+' '+safe(str(data.get(label))))
+                  logs=sorted([*ctx.logs.glob('*.log'),*(ctx.tree/'build/sheng-source-storage').glob('*.log')],key=lambda x:x.stat().st_mtime,reverse=True)
+                  for f in logs[:3]:
+                      with f.open(errors='replace') as stream:
+                          matches=[]
+                          for line in stream:
+                              if re.search(r'error:|fatal:|not found|no such file|missing|failed|undefined symbols|referenced from:|ld: (symbol|library)',line,re.I):
+                                  matches.append(safe(line.strip()))
+                              if len(matches)==10: break
+                      if f.name=='prelink.log':
+                          matches.extend(safe(x.strip()) for x in f.read_text(errors='replace').splitlines()[-8:])
+                      if not matches and f.stat().st_size:
+                          matches=[safe(x.strip()) for x in f.read_text(errors='replace').splitlines()[-3:]]
+                      if matches: note('    '+f.name+'\n    '+'\n    '.join(matches))
+              traceback.print_exc()
+              raise SystemExit(1)
+          finally:
+              if ctx is not None: diagnostics(ctx)
+          PY
+      - name: Record any early failure
+        if: failure()
+        run: |
+          echo 'If no STOP summary appeared, check the first failing step. No boot files are exported.' >> "$GITHUB_STEP_SUMMARY"
+
+  report:
+    needs: xnu
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    name: H1 ${{ needs.xnu.result }} ${{ needs.xnu.outputs.receipt || 'NO-RECEIPT' }}
+    steps:
+      - name: Keep the short result in the public job list
+        run: echo "Host-only test. No boot image or hardware approval."

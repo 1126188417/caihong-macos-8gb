@@ -1,0 +1,442 @@
+name: Caihong 8GB bounded UEFI
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/caihong-8gb-bounded.yml']
+permissions: {}
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Compile offline RAM disk firmware and check FV
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C.UTF-8
+          stage=setup
+          trap 'rc=$?; if ((rc)); then echo "::error::Failed at $stage (exit $rc)"; echo "### Failed at $stage" >> "$GITHUB_STEP_SUMMARY"; if test -f "$RUNNER_TEMP/caihong.log"; then { echo "First errors and last log lines"; echo "~~~~"; grep -i -m 5 -B 2 -A 5 -E "error [0-9a-f]{4}:|fatal error:|error:|undefined symbol|exception|traceback" "$RUNNER_TEMP/caihong.log" | cut -c1-620 || true; tail -35 "$RUNNER_TEMP/caihong.log" | cut -c1-450; echo "~~~~"; } >> "$GITHUB_STEP_SUMMARY"; fi; fi' EXIT
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential uuid-dev acpica-tools nasm patch clang-18 lld-18 llvm-18 llvm-18-tools python3-yaml python3-packaging python3-setuptools
+          export CLANG_BIN=/usr/lib/llvm-18/bin/
+          export PATH="$CLANG_BIN:$PATH"
+          for t in clang lld-link llvm-lib llvm-rc; do test -x "$CLANG_BIN$t"; done
+          clang --version
+          stage=fetch
+          root=$(mktemp -d "$RUNNER_TEMP/caihong.XXXXXX")
+          cd "$root"
+          fetch_source() {
+            local repo="$1" dir="$2" sha="$3"
+            echo "Fetching $repo $sha"
+            git init -q "$dir"
+            git -C "$dir" fetch --quiet --depth=1 --no-tags "https://github.com/$repo.git" "$sha"
+            git -C "$dir" checkout -q --detach FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
+          }
+          fetch_source breezeczz/UniXNU-caihong board d6e55af82d1837190fa1b8ce22e22ba328f6c66d
+          fetch_source UniXNU/UniXNU unixnu 429d337ca53c8f88759710c4daf35bd6ff502f5f
+          fetch_source UniXNU/DarwinBoot loader 5243c68ec332a227fe3680cd5da6d5a0e127035c
+          fetch_source Project-Silicium/Mu-Silicium mu fb4efb37b4ac289ce83ad94c7acb73defb87955c
+          fetch_source microsoft/mu_basecore tools cfb93724a06ff86ff5ba971413368a7809ee42a5
+          test "$(git -C unixnu rev-parse HEAD:drivers/DarwinBoot)" = "$(git -C loader rev-parse HEAD)"
+          test "$(git -C mu rev-parse HEAD:Mu_Basecore)" = 64f478939955e45faa632c160ae2a75a5ff7ef7f
+          stage=submodules
+          git -C mu submodule update --init --depth 1 --jobs 3 Common/Mu Common/Mu_OEM_Sample Mu_Basecore
+          # Source submodules pinned by Mu_Basecore itself, not the separate host tools checkout.
+          core=mu/Mu_Basecore
+          deps=(
+            MdePkg/Library/MipiSysTLib/mipisyst
+            SecurityPkg/DeviceSecurity/SpdmLib/libspdm
+            MdePkg/Library/BaseFdtLib/libfdt
+            MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+          )
+          git -C "$core" submodule update --init --depth 1 --jobs 4 -- "${deps[@]}"
+          git -C tools submodule update --init --depth 1 BaseTools/Source/C/BrotliCompress/brotli
+          stage=dependency-check
+          for dep in "${deps[@]}"; do
+            want=$(git -C "$core" rev-parse "HEAD:$dep")
+            got=$(git -C "$core/$dep" rev-parse HEAD)
+            if [[ "$got" != "$want" ]]; then
+              echo "::error::Wrong commit for $dep" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Pinned $dep $got"
+          done
+          missing=0
+          for file in "${deps[0]}/library/include/mipi_syst.h.in" "${deps[1]}/include/library" "${deps[2]}/libfdt/libfdt.h" "${deps[3]}/c/include/brotli"; do
+            if [[ ! -e "$core/$file" ]]; then
+              echo "::error::Missing $core/$file" | tee -a "$GITHUB_STEP_SUMMARY"
+              missing=1
+            fi
+          done
+          test "$missing" = 0
+          echo "Mu_Basecore dependencies verified (MIPI Sys-T, libspdm, libfdt, Brotli)." >> "$GITHUB_STEP_SUMMARY"
+          stage=source-overlay
+          echo 'Preparing an isolated RAM-disk compilation. No stock inputs, boot image or device access.'
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import re,hashlib,subprocess,shutil,tomllib
+          hashes={'firmware/Platforms/OnePlus/caihongPkg/Library/MemoryMapLib/MemoryMapLib.c': '9ceefa772f797d879d2fa6afa95c147c07995a6b00ac832272139304083ed872', 'firmware/Platforms/OnePlus/caihongPkg/caihong.dsc': 'd9ccadbfbee666dcda401a06e9cc66ea0e522d94dcea19d167eedcf81015baba', 'board.toml': 'dd925e334675de0d1c79b17abc7cf7ec88b00871cb9c8a6810ba09be65d267b6', 'dts/opd2404.dts': 'f2aacd5439bd6a3ab2fb6b7c9dc77a9ce5d3597223e5fa68b993614b954ddaa3'}
+          for name,want in hashes.items():
+              assert hashlib.sha256((Path('board')/name).read_bytes()).hexdigest()==want,name
+          diff='--- a/firmware/Platforms/OnePlus/caihongPkg/Library/MemoryMapLib/MemoryMapLib.c\n+++ b/firmware/Platforms/OnePlus/caihongPkg/Library/MemoryMapLib/MemoryMapLib.c\n@@ -1,3 +1,6 @@\n+#if !defined(CAIHONG_8G_OFFLINE_TEST) || CAIHONG_8G_OFFLINE_TEST != 1\n+#error "8GB offline experiment only. No device firmware build."\n+#endif\n #include <Library/MemoryMapLib.h>\n \n STATIC\n@@ -65,7 +68,8 @@\n   {"PadReserved14",         0xA4F00000, 0x8000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},\n \n #ifdef PAD_CAPTURED_RAM_BANK\n-  // Stock usable banks after subtracting fixed FDT reservations and all regions above.\n+  // Offline: retain only upstream PadRam entries covered by this Arch map.\n+  // 06 is reserved. 12 is beyond the observed high bank. Do not expand 09/10.\n   // Round boundaries inward to the native XNU page granule.\n   {"PadRam00",           0x081CF8000, 0x000008000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam01",           0x081F20000, 0x000580000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n@@ -73,13 +77,11 @@\n   {"PadRam03",           0x0A3180000, 0x001D80000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam04",           0x0A4F08000, 0x0011F8000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam05",           0x0D3A00000, 0x001420000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n-  {"PadRam06",           0x0D7C00000, 0x000400000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam07",           0x0FC800000, 0x003000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam08",           0x0FFE00000, 0x000200000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam09",           0x880000000, 0x02F700000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam10",           0x8B0000000, 0x005F00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n   {"PadRam11",           0x8C0000000, 0x140000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n-  {"PadRam12",           0xA00000000, 0x200000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},\n #endif\n \n   // Other Memory Regions\n--- a/firmware/Platforms/OnePlus/caihongPkg/caihong.dsc\n+++ b/firmware/Platforms/OnePlus/caihongPkg/caihong.dsc\n@@ -20,7 +20,7 @@\n   PLATFORM_GUID                  = 3E5A7C91-8B2D-4F46-9A15-C7D0E62F4B83\n   PLATFORM_VERSION               = 0.1\n   DSC_SPECIFICATION              = 0x00010005\n-  DEFINE PAD_PROBE_RESET         = 0\n+  DEFINE PAD_PROBE_RESET         = 1\n   DEFINE PAD_PROBE_HARDWARE_WATCHDOG = 0\n   DEFINE PAD_PROBE_HANDOFF_WATCHDOG = 0\n   DEFINE PAD_PROBE_EXCEPTION_RESET = 0\n@@ -44,7 +44,7 @@\n   DEFINE PAD_PROBE_XNU_PAGES      = 0\n   DEFINE PAD_PROBE_USB_LOG       = 0\n   DEFINE PAD_PROBE_OUTPUT        = Build/caihongProbePkg\n-  DEFINE PAD_RAMDISK_ONLY        = 0\n+  DEFINE PAD_RAMDISK_ONLY        = 1\n   DEFINE PAD_CHARGER_ADSP        = 0\n   DEFINE PAD_UFS_BOOT            = 0\n   DEFINE PAD_UFS_STOCK_HEAP       = 0\n--- a/board.toml\n+++ b/board.toml\n@@ -86,7 +86,8 @@\n [payload.adt]\n chip_id = "6050"\n unique_chip_id = "required"\n-owned_memory_size = "0x200000000"\n+# Offline 4 GiB test window only. Storage and kernel settings remain unqualified.\n+owned_memory_size = "0x100000000"\n owned_memory_outside_ranges = 64\n \n [adt.root.string]\n--- a/dts/opd2404.dts\n+++ b/dts/opd2404.dts\n@@ -15,9 +15,9 @@\n     };\n \n     // Primary contiguous window. DarwinBoot also lists the free ranges outside it.\n-    memory@a00000000 {\n+    memory@900000000 {\n         device_type = "memory";\n-        reg = <0xa 0x0 0x2 0x0>;\n+        reg = <0x9 0x0 0x1 0x0>;\n     };\n };\n \n'
+          subprocess.run(['git','apply','--whitespace=error','-'],input=diff.encode(),cwd='board',check=True)
+          b=Path('board/firmware')
+          m=Path('mu')
+          pkg=b/'Platforms/OnePlus/caihongPkg'
+          dsc=pkg/'caihong.dsc'
+          src=dsc.read_text()
+          defs=dict(re.findall(r'DEFINE\s+(PAD_\w+)\s*=\s*(\d+)',src))
+          for key in ['PAD_PROBE_RESET','PAD_RAMDISK_ONLY']:
+              assert defs[key]=='1',key
+          for key in ['PAD_PROBE_USB_LOG','PAD_UFS_BOOT','PAD_PROBE_UFS_READ','PAD_PROBE_UFS_EARLY','PAD_PROBE_UFS_GOP','PAD_PROBE_UFS_FAT','PAD_LATE_NATIVE_DISPLAY','PAD_NATIVE_DISPLAY']:
+              assert defs[key]=='0',key
+          assert src.count('-DPAD_CAPTURED_RAM_BANK=1')==1
+          dsc.write_text(src.replace('-DPAD_CAPTURED_RAM_BANK=1','-DPAD_CAPTURED_RAM_BANK=1 -DCAIHONG_8G_OFFLINE_TEST=1'))
+          mem=(pkg/'Library/MemoryMapLib/MemoryMapLib.c').read_text()
+          assert 'PadRam06' not in mem and 'PadRam12' not in mem and 'CAIHONG_8G_OFFLINE_TEST' in mem
+          assert len(re.findall(r'"PadRam\d+"',mem))==11
+          assert tomllib.loads((b/'Resources/Configs/caihong.toml').read_text())['uefi_fd']==dict(base=0xa7100000,size=0x400000)
+          for directory in ['Platforms','Resources']:
+              shutil.copytree(b/directory,m/directory,dirs_exist_ok=True)
+          db=m/'BoardDarwinBoot'
+          shutil.copytree('loader/DarwinBootPkg',db/'DarwinBootPkg')
+          for part in ['dxe-console','opd2404-window','opd2404-log','opd2404-handoff','opd2404-watchdog','opd2404-ram-aperture','opd2404-display-watchdog']:
+              p=b/'patches'/('darwinboot-'+part+'.patch')
+              subprocess.run(['patch','--batch','--forward','--fuzz=0','-p1','-i',str(p.resolve())],cwd=db,check=True)
+          shutil.copy2(pkg/'Include/PadHandoffWatchdog.h',db/'DarwinBootPkg/Driver')
+          for rel in ['Sec/AArch64/ModuleEntryPoint.S','Sec/Sec.c','Sec/Sec.inf','SiliciumPkg.dec']:
+              p=m/'Silicon/Silicium/SiliciumPkg'/rel
+              p.write_bytes(p.read_bytes().replace(b'\r\n',b'\n'))
+          for filename in ['mu-entry-fdt.patch','bootshim-image-size.patch']:
+              subprocess.run(['git','apply',str((b/'patches'/filename).resolve())],cwd=m,check=True)
+          print('8GB overlay, seven loader patches and two Mu patches applied')
+          PY
+          stage=bounded-loader
+          (
+            cd mu/BoardDarwinBoot
+            python3 -I - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          if not __debug__: raise SystemExit('Assertions required')
+          ALLOCATOR=r'''// Offline OPD2404 8GB profile. The advertised DRAM envelope is fixed.
+          // The managed window may shrink. No usable descriptor may cover either hole.
+          STATIC
+          BOOLEAN
+          PadMapValid (CONST VOID *Map, UINTN Size, UINTN Stride)
+          {
+            if (Map == NULL || Stride < sizeof (EFI_MEMORY_DESCRIPTOR) || Size == 0 ||
+                Size % Stride != 0 || (Stride & 7) != 0) { return FALSE; }
+            return DarwinWindowUsable (Map, Size, Stride, 0x8af700000ULL, 0x900000ULL) == 0 &&
+                   DarwinWindowUsable (Map, Size, Stride, 0x8b5f00000ULL, 0xa100000ULL) == 0;
+          }
+
+          STATIC
+          BOOLEAN
+          PadBounds (UINT64 Base, UINT64 Span, UINT64 Head)
+          {
+            return Base >= 0x880000000ULL && Base < 0xa00000000ULL &&
+                   (Base & (BLOCK_SIZE - 1)) == 0 &&
+                   Span >= 0x100000000ULL && Span <= 0x180000000ULL &&
+                   Span <= 0xa00000000ULL - Base && (Span & 0x1fffffffULL) == 0 &&
+                   Head > 0 && Head <= Span && (Head & (SIZE_16KB - 1)) == 0;
+          }
+
+          STATIC
+          EFI_STATUS
+          AllocateSpan (UINT64 ImageBytes, UINT64 *Window, UINT64 *Head, EFI_PHYSICAL_ADDRESS *Address)
+          {
+            EFI_MEMORY_DESCRIPTOR *Map;
+            EFI_STATUS Status;
+            UINTN Capacity, Size, Key, Stride;
+            UINT64 Candidate, Span, Required, Usable;
+
+            *Address = 0;
+            *Head = 0;
+            if (*Window != 0x180000000ULL || ImageBytes == 0 || ImageBytes > 0x180000000ULL ||
+                (ImageBytes & (SIZE_16KB - 1)) != 0) { return EFI_BAD_BUFFER_SIZE; }
+            Map = NULL;
+            Capacity = 0;
+            Status = GetMap (&Map, &Capacity, &Size, &Key, &Stride);
+            if (EFI_ERROR (Status)) { if (Map != NULL) { FreePool (Map); } return Status; }
+            if (!PadMapValid (Map, Size, Stride)) { FreePool (Map); return EFI_COMPROMISED_DATA; }
+            Status = EFI_OUT_OF_RESOURCES;
+            for (Span = *Window; Span >= 0x100000000ULL; Span -= 0x20000000ULL) {
+              Required = ImageBytes + DARWIN_WINDOW_RESERVE (Span);
+              if (Required > Span) { continue; }
+              Candidate = DarwinWindowStart (Map, Size, Stride, BLOCK_SIZE, 0, Required, Span,
+                                             MAX_UINT64, 0, &Usable);
+              if (!PadBounds (Candidate, Span, Required) || Usable < Required) { continue; }
+              Status = gBS->AllocatePages (AllocateAddress, EfiLoaderCode, EFI_SIZE_TO_PAGES (Required), &Candidate);
+              if (!EFI_ERROR (Status)) {
+                *Address = Candidate;
+                *Window = Span;
+                *Head = Required;
+                break;
+              }
+              if (Status != EFI_NOT_FOUND && Status != EFI_OUT_OF_RESOURCES) { break; }
+            }
+            FreePool (Map);
+            return Status;
+          }
+
+          '''
+          from pathlib import Path as P
+          import hashlib
+          base=P('DarwinBootPkg/Driver/DarwinBoot.c').read_text()
+          assert hashlib.sha256(base.encode()).hexdigest()=='652e9c9a4895ffd783211ac9fd981a3b8de2537bec189827361f81b8826532db'
+          s=base[:base.index('// End of the run of EfiConventionalMemory')]+ALLOCATOR+base[base.index('// The image behind the kernel:'):]
+          def change(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          change('UINTN *ExcludedCapacity, UINTN *InputsOffset)', 'UINTN *ExcludedCapacity, UINTN *InputsOffset, UINTN *WindowOffset)')
+          change('ExcludedCapacity, InputsOffset))','ExcludedCapacity, InputsOffset, WindowOffset))')
+          change('&ExcludedCapacity, &InputsOffset)', '&ExcludedCapacity, &InputsOffset, &WindowOffset)')
+          change('  UINTN                           InputsOffset;', '  UINTN                           WindowOffset;\n  UINTN                           InputsOffset;')
+          change('  InputsOffset = MAX_UINTN;', '  WindowOffset = MAX_UINTN;\n  InputsOffset = MAX_UINTN;')
+          change('  UINTN  NameLength;', '  UINTN  NameLength;\n  UINTN  DramBase = MAX_UINTN;\n  UINTN  DramSize = MAX_UINTN;')
+          change('    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "darwinboot-memory-size")', '''    if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "dram-base") == 0) {
+                if (Length != 8 || DramBase != MAX_UINTN) { return FALSE; }
+                DramBase = *Offset;
+              }
+              if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "dram-size") == 0) {
+                if (Length != 8 || DramSize != MAX_UINTN) { return FALSE; }
+                DramSize = *Offset;
+              }
+              if (AsciiStrCmp ((CONST CHAR8 *)(Data + *Offset - 36), "darwinboot-memory-size")''')
+          change('  if (MemoryCandidate != MAX_UINTN) {','''  if (Path == 1 && (DramBase == MAX_UINTN || DramSize == MAX_UINTN ||
+                U64 (Data + DramBase) != 0x880000000ULL || U64 (Data + DramSize) != 0x180000000ULL ||
+                MemoryCandidate == MAX_UINTN || ExcludedCandidate == MAX_UINTN || ExcludedLength != 1024)) {
+              return FALSE;
+            }
+            if (MemoryCandidate != MAX_UINTN) {
+              *WindowOffset = MemoryCandidate;''')
+          change('  if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }','''  if (WindowSize != 0x180000000ULL || WindowOffset == MAX_UINTN ||
+                ExcludedOffset == MAX_UINTN || ExcludedCapacity != 64 || OutsideCapacity != 64) {
+              Status = EFI_COMPROMISED_DATA;
+              goto Fail;
+            }''')
+          change('''  if (ExcludedOffset == MAX_UINTN) {
+              Status = AllocateWindow (&Kernel, WindowSize, &Address);
+              Allocated = WindowSize;
+            } else {''','  {')
+          change('''    HeadSize = ALIGN_VALUE (HeadPrefix + Layout.Used + DARWIN_WINDOW_RESERVE (WindowSize), EFI_PAGE_SIZE);
+              Status = AllocateSpan (WindowSize, HeadSize, &Address);''','''    if (Layout.Used > WindowSize - HeadPrefix) { Status = EFI_BAD_BUFFER_SIZE; goto Fail; }
+              Status = AllocateSpan (HeadPrefix + Layout.Used, &WindowSize, &HeadSize, &Address);''')
+          change('  if (Used > WindowSize - BLOCK_SIZE) {','''  if (!PadBounds (Address, WindowSize, HeadSize) || Used > HeadSize ||
+                HeadSize - Used < DARWIN_WINDOW_RESERVE (WindowSize) || Used > WindowSize - BLOCK_SIZE) {''')
+          change('  CopyMem ((VOID *)(UINTN)TreeAddress, Tree, TreeSize);','''  CopyMem ((VOID *)(UINTN)TreeAddress, Tree, TreeSize);
+            WriteUnaligned64 ((UINT64 *)(UINTN)(TreeAddress + WindowOffset), WindowSize);''')
+          change('  if (DarwinRunEnd (Map, MapSize, Stride, FALSE, Address, Address + HeadSize)', '''  if (!PadBounds (Address, WindowSize, HeadSize) || !PadMapValid (Map, MapSize, Stride) ||
+                Capacity != 64 || Args->PhysicalBase != Address || Args->MemorySize != WindowSize) { return FALSE; }
+            if (DarwinRunEnd (Map, MapSize, Stride, FALSE, Address, Address + HeadSize)''')
+          change('  Args->MemorySizeActual = WindowSize - Excluded;', '''  if (Excluded > WindowSize - HeadSize ||
+                (*Count != 0 && DarwinRangeBase (Table, 0) < Address + HeadSize)) { return FALSE; }
+            Args->MemorySizeActual = WindowSize - Excluded;''')
+          P('DarwinBootPkg/Driver/DarwinBoot.c').write_text(s)
+          assert hashlib.sha256(s.encode()).hexdigest()=='99d22c80bb53dc040aaf6023352da6a6518d521e97bf54efbed6edd767d6e64e'
+          PRE='// Host-only declarations used by the pinned loader\'s pure functions.\n#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\ntypedef uint8_t UINT8, BOOLEAN;\ntypedef uint32_t UINT32;\ntypedef uint64_t UINT64;\ntypedef size_t UINTN, EFI_STATUS;\ntypedef char CHAR8;\n#define VOID void\n#define CONST const\n#define STATIC static\n#define TRUE 1\n#define FALSE 0\n#define MAX_UINT64 UINT64_MAX\n#define MAX_UINTN SIZE_MAX\n#define EFI_SUCCESS 0\n#define EFI_LOAD_ERROR 1\n#define EFI_UNSUPPORTED 2\n#define EFI_ERROR(x) ((x)!=0)\n#define MIN(a,b) ((a)<(b)?(a):(b))\n#define MAX(a,b) ((a)>(b)?(a):(b))\n#define ALIGN_VALUE(x,a) (((x)+(a)-1)&~((UINT64)(a)-1))\n#define EFI_PAGE_SIZE 4096ULL\n#define EFI_PAGE_MASK 4095ULL\n#define SIZE_16KB 16384ULL\n#define SIZE_2MB 0x200000ULL\n#define SIZE_32MB 0x2000000ULL\n#define SIZE_256MB 0x10000000ULL\n#define ZeroMem(p,n) memset(p,0,n)\n#define CompareMem memcmp\n#define AsciiStrCmp strcmp\n#define ScanMem8(p,n,b) memchr(p,b,n)\nstatic BOOLEAN IsZeroBuffer(const UINT8 *p,UINTN n){while(n--) if(*p++) return 0; return 1;}\nstatic UINT64 ReadUnaligned64(const void *p){UINT64 x; memcpy(&x,p,8);return x;}\nstatic UINT32 ReadUnaligned32(const void *p){UINT32 x; memcpy(&x,p,4);return x;}\nstatic void WriteUnaligned64(void *p,UINT64 x){memcpy(p,&x,8);}\nenum { EfiReservedMemoryType,EfiLoaderCode,EfiLoaderData,EfiBootServicesCode,EfiBootServicesData,EfiRuntimeServicesCode,EfiRuntimeServicesData,EfiConventionalMemory };\ntypedef struct { UINT32 Type; UINT64 PhysicalStart,VirtualStart,NumberOfPages,Attribute; } EFI_MEMORY_DESCRIPTOR;\n#include "MemoryWindow.h"\n#include "WindowSize.h"\n\n#define BLOCK_SIZE SIZE_32MB\n#define DARWIN_INPUT_COUNT 2\n#define DARWIN_INPUT_RECORD_SIZE 32\n#define EFI_BAD_BUFFER_SIZE 3\n#define EFI_COMPROMISED_DATA 4\n#define EFI_OUT_OF_RESOURCES 5\n#define EFI_NOT_FOUND 6\n#define AllocateAddress 2\n#define EFI_SIZE_TO_PAGES(x) (((x)+4095)>>12)\n#define FreePool(x) ((void)(x))\ntypedef UINT64 EFI_PHYSICAL_ADDRESS;\ntypedef struct { UINT64 MemorySize, PhysicalBase, MemorySizeActual; } DARWIN_BOOT_ARGS;\nstatic EFI_MEMORY_DESCRIPTOR *map;\nstatic UINTN bytes, failures, calls;\nstatic EFI_STATUS GetMap(EFI_MEMORY_DESCRIPTOR **m,UINTN *cap,UINTN *size,UINTN *key,UINTN *stride){\n  *m=map; *cap=*size=bytes; *key=0; *stride=48; return EFI_SUCCESS;\n}\nstatic EFI_STATUS alloc(int mode,int type,UINTN n,UINT64 *p){\n  ++calls;\n  if(mode!=AllocateAddress||type!=EfiLoaderCode||!n||!p) return EFI_COMPROMISED_DATA;\n  return calls<=failures?EFI_NOT_FOUND:EFI_SUCCESS;\n}\nstruct service { EFI_STATUS (*AllocatePages)(int,int,UINTN,UINT64*); };\nstatic struct service mock={alloc}, *gBS=&mock;\n'
+          POST='int test(const UINT8 *tree,UINTN n,EFI_MEMORY_DESCRIPTOR *data,UINTN length,UINT64 image,UINTN reject,\n         EFI_MEMORY_DESCRIPTOR *late,UINTN latebytes,UINT64 *out){\n  UINTN off=0,rd=MAX_UINTN,tc=MAX_UINTN,add=MAX_UINTN,pol=MAX_UINTN,in=MAX_UINTN,exc=MAX_UINTN,wo=MAX_UINTN;\n  UINTN cap=0,ext=MAX_UINTN,slots=0,count=0;\n  BOOLEAN packed=FALSE;\n  UINT64 w=0,p=0,h=0;\n  if(!AdtNode(tree,n,&off,0,3,&rd,&tc,&add,&pol,&w,&packed,&exc,&cap,&in,&wo)||off!=n||\n     !FindOutsideTable(tree,n,&ext,&slots)||slots!=64||cap!=64||wo==MAX_UINTN) return 10;\n  calls=0;failures=reject;map=data;bytes=length;\n  EFI_STATUS status=AllocateSpan(image,&w,&h,&p);\n  out[0]=calls;\n  if(status!=EFI_SUCCESS) return (p||h)?99:(int)status;\n  UINT64 holes[128],outside[128],other;\n  DARWIN_BOOT_ARGS args={w,p,0};\n  if(!DescribeWindow(late,latebytes,48,p,w,h,(UINT8*)holes,64,&args,&count)) return 11;\n  DarwinOutsideRanges(late,latebytes,48,p,w,SIZE_16KB,SIZE_16KB,(UINT8*)outside,64,&other);\n  out[1]=p;out[2]=w;out[3]=h;out[4]=args.MemorySizeActual;out[5]=count;out[6]=wo;\n  memcpy(out+7,holes,sizeof(holes));\n  return 0;\n}\n'
+          import ctypes as ct, pathlib, subprocess, struct, random, tempfile
+          D=pathlib.Path('DarwinBootPkg/Driver')
+          src=(D/'DarwinBoot.c').read_text()
+          def part(a,b):
+              i=src.index(a)
+              return src[i:src.index(b,i)]
+          s=PRE+part('STATIC UINT32 U32','STATIC\nEFI_STATUS\nReadBootVideo')+part('STATIC\nBOOLEAN\nAdtNode','STATIC\nBOOLEAN\nValidTrustCaches')+part('// Offline OPD2404','// The image behind')+part('// The table for free memory','// The entry argument')+POST
+          M=1<<20
+          LO=0x880000000
+          HI=0xa00000000
+          banks=[(0,759),(768,863),(1024,6144)]
+          def node(name,properties,children=()):
+              props=[('name',name.encode()+b'\0')]+properties
+              return struct.pack('<II',len(props),len(children))+b''.join(struct.pack('<32sI',k.encode(),len(v))+v+bytes(-len(v)%4) for k,v in props)+b''.join(children)
+          def tree(base=LO,span=HI-LO,window=HI-LO,table=1024):
+              props=[(k,struct.pack('<Q',v)) for k,v in [('dram-size',span),('dram-base',base),('darwinboot-memory-size',window)]]
+              props.extend([('darwinboot-memory-excluded',bytes(table)),('darwinboot-memory-outside',bytes(1024))])
+              return node('device-tree',[],[node('chosen',props)])
+          def desc(a,b,kind=7):
+              return struct.pack('<I4xQQQQ8x',kind,a,0,(b-a)//4096,0)
+          def regions(pins):
+              m=[]
+              for a,b in banks:
+                  cursor=LO+a*M
+                  for off in pins:
+                      if a<=off<b:
+                          pos=LO+off*M
+                          if pos>cursor:m.append((cursor,pos))
+                          cursor=pos+4096
+                  if cursor<LO+b*M:m.append((cursor,LO+b*M))
+              return m
+          def cases():
+              for a,b in banks:
+                  for i in range(a,b):yield [i]
+              rng=random.Random(10240)
+              for _ in range(2048):yield sorted(rng.sample(range(6144),8))
+          base=regions([])
+          full=b''.join(desc(a,b) for a,b in base)
+          with tempfile.TemporaryDirectory() as temp:
+              p=pathlib.Path(temp)/'host.c'
+              p.write_text(s)
+              lib=p.with_suffix('.so')
+              subprocess.run(['cc','-std=c11','-Wall','-Werror','-O2','-fPIC','-shared','-I',D,p,'-o',lib],check=True)
+              fn=ct.CDLL(str(lib)).test
+              fn.argtypes=[ct.c_char_p,ct.c_size_t]*2+[ct.c_uint64,ct.c_size_t,ct.c_char_p,ct.c_size_t,ct.POINTER(ct.c_uint64)]
+              def run(data=full,image=159596544,blob=tree(),deny=0,late=None):
+                  if late is None:late=data
+                  out=(ct.c_uint64*135)()
+                  rc=fn(blob,len(blob),data,len(data),image,deny,late,len(late),out)
+                  return rc,out
+              assert __debug__ and run()[0]==0
+              assert run(deny=1)[1][2]==5632*M
+              assert run(deny=9)[0]==6 and run(deny=9)[1][0]==5
+              assert run(blob=tree(window=4096*M))[0]==3
+              for bad in [tree(base=LO+M),tree(span=4096*M),tree(table=16),tree()[:-1]]:
+                  assert run(blob=bad)[0]==10
+              hole=full+desc(LO+760*M,LO+761*M)
+              assert run(data=hole)[0]==4 and run(late=hole)[0]==11
+              assert run(late=desc(LO,LO+M,4)+desc(LO+M,LO+759*M)+full[48:])[0]==11
+              assert run(late=desc(LO,LO+249*M,1)+desc(LO+249*M,LO+759*M)+full[48:])[0]==0
+              assert run(image=0)[0]==3 and run(image=1<<34)[0]==3
+              assert run(data=desc(LO,LO+M,4))[0]==5
+              for image,target in [(159596544,[7202,811,8,1,0,0]),(377700352,[6618,748,451,182,21,2])]:
+                  counts=[0]*6
+                  for pins in cases():
+                      pieces=regions(pins)
+                      code,r=run(b''.join(desc(a,b) for a,b in pieces),image)
+                      if code==5:
+                          assert r[0]==0
+                          counts[5]+=1
+                          continue
+                      assert code==0 and r[0]==1
+                      addr,w,h,usable,k,off=r[1:7]
+                      assert addr%(32*M)==0 and LO<=addr and addr+w<=HI and w in range(4096*M,6144*M+1,512*M)
+                      assert h==image+w//64 and any(x<=addr and addr+h<=y for x,y in pieces)
+                      assert tree()[off-36:off-12].startswith(b'darwinboot-memory-size\0')
+                      gaps=[]
+                      cursor=addr
+                      for a,b in pieces:
+                          a,b=max(addr,a),min(addr+w,b)
+                          if a>=b:continue
+                          if cursor<a:gaps.append((cursor,a-cursor))
+                          cursor=b
+                      if cursor<addr+w:gaps.append((cursor,addr+w-cursor))
+                      assert [(r[7+2*i],r[8+2*i]) for i in range(k)]==gaps
+                      assert usable==w-sum(z for _,z in gaps)
+                      counts[(6144*M-w)//(512*M)]+=1
+                  print('Image bytes',image,'6/5.5/5/4.5/4 GiB and refused',counts)
+                  assert counts==target,counts
+              print('PASS 16044 synthetic memory cases and negative checks. EFI services mocked.')
+          PY
+          )
+          stage=BaseTools
+          export WORKSPACE="$root/mu" EDK_TOOLS_PATH="$root/tools/BaseTools" CONF_PATH="$root/Conf" PYTHON_COMMAND=python3
+          export PACKAGES_PATH="$WORKSPACE:$WORKSPACE/Platforms/OnePlus:$WORKSPACE/Common/Mu:$WORKSPACE/Common/Mu_OEM_Sample:$WORKSPACE/Mu_Basecore:$WORKSPACE/Silicon/Qualcomm:$WORKSPACE/Silicon/Silicium:$root/unixnu/package:$WORKSPACE/BoardDarwinBoot:$root/tools"
+          export PATH="$EDK_TOOLS_PATH/BinWrappers/PosixLike:$EDK_TOOLS_PATH/Source/C/bin:$PATH"
+          export SOURCE_DATE_EPOCH="$(git -C mu log -1 --format=%ct)"
+          mkdir "$CONF_PATH"
+          for name in target tools_def build_rule; do cp "$EDK_TOOLS_PATH/Conf/$name.template" "$CONF_PATH/$name.txt"; done
+          log="$RUNNER_TEMP/caihong.log"
+          make -C "$EDK_TOOLS_PATH/Source/C" -j2 >"$log" 2>&1 || { tail -60 "$log"; exit 1; }
+          stage=EDK-II
+          cd "$WORKSPACE"
+          echo 'Building caihong RELEASE AARCH64 RAM-disk probe'
+          build -p Platforms/OnePlus/caihongPkg/caihong.dsc -a AARCH64 -b RELEASE -t CLANGPDB -n 2 -D FD_BASE=0xa7100000 -D FD_SIZE=0x400000 -D FD_BLOCKS=1024 -D DEVICE_MODEL=0 -D ENABLE_SECUREBOOT=0 -D PAD_RAMDISK_ONLY=1 -D PAD_PROBE_RESET=1 -D PAD_UFS_BOOT=0 >"$log" 2>&1 || { grep -iE 'error|fatal|failed' "$log" | head -25 || true; tail -50 "$log"; exit 1; }
+          stage=BootShim
+          clang --target=aarch64-none-elf -c -DFD_BASE=0xA7100000 -DFD_SIZE=0x400000 -DREQUIRES_KERNEL_HEADER=1 BootShim/BootShim.S -o offline-shim.o
+          llvm-objcopy -O binary -j .text offline-shim.o offline-shim.bin
+          stage=inspect
+          log="$RUNNER_TEMP/caihong.log"
+          python3 -I - >"$log" 2>&1 <<'PY'
+          import hashlib,lzma,os,struct,json,uuid,re
+          from pathlib import Path
+          if not __debug__: raise SystemExit('Assertions required')
+          base=Path('Build/caihongProbePkg/RELEASE_CLANGPDB')
+          fd=base/'FV/SILICIUM_UEFI.fd'
+          image=fd.read_bytes()
+          previous='fbd74b470a7696da20b96ed664f186944188377c63355f10156d5452017e5a73'
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def num(b,p,n):return int.from_bytes(b[p:p+n],'little')
+          def guid(b,p):return str(uuid.UUID(bytes_le=b[p:p+16]))
+          def align(p,a):return (p+a-1)&-a
+          def volume(b):
+              assert b[40:44]==b'_FVH' and num(b,32,8)==len(b),'FV length or signature'
+              h=num(b,48,2)
+              assert 56<=h<=4096 and h%2==0 and sum(struct.unpack_from('<%dH'%(h//2),b))%65536==0,'FV checksum'
+              ext=num(b,52,2)
+              if ext:
+                  end=ext+num(b,ext+16,4)
+                  assert ext+20<=end<=len(b),'FV extension'
+                  h=max(h,end)
+              files={}
+              p=align(h,8)
+              while p+24<=len(b):
+                  if b[p:p+24] in (bytes(24),b'\xff'*24):break
+                  kind=b[p+18];n=num(b,p+20,3);hdr=24
+                  if b[p+19]&1:
+                      n=num(b,p+24,8);hdr=32
+                  assert hdr<=n<=len(b)-p,('FFS size',hex(p),n)
+                  if kind not in (0,0xf0,0xff):
+                      key=guid(b,p)
+                      assert key not in files,('duplicate FFS',key)
+                      files[key]=(kind,b[p+hdr:p+n])
+                  p=align(p+n,8)
+              return files
+          def sections(b):
+              p=0
+              while p+4<=len(b):
+                  n=num(b,p,3);typ=b[p+3];h=4
+                  if n==0xffffff:n=num(b,p+4,4);h=8
+                  assert h<=n<=len(b)-p,('section length',hex(p),n)
+                  yield typ,b[p+h:p+n],h
+                  p=align(p+n,4)
+          def only(seq,what):
+              x=list(seq)
+              assert len(x)==1,(what,len(x))
+              return x[0]
+          def pe64(b):
+              assert b[:2]==b'MZ' and len(b)>64,'DOS header'
+              off=num(b,60,4)
+              assert b[off:off+6]==b'PE\0\0\x64\xaa' and num(b,off+24,2)==0x20b,'AArch64 PE32+'
+              return b
+          assert len(image)==4194304
+          outer=volume(image)
+          sec=only((b for t,b,h in sections(outer['9affb503-e643-4141-8b90-17e8588b1d35'][1]) if t==18),'SEC TE')
+          assert sec[:4]==b'VZ\x64\xaa','AArch64 SEC'
+          packed=outer['9e21fd93-9c72-4c15-8c4b-e77f1db2d792'][1]
+          payload,h=only(((b,h) for t,b,h in sections(packed) if t==2 and guid(b,0)=='ee4e5898-3914-4259-9d6e-dc7bd79403cf'),'LZMA')
+          off=num(payload,16,2)-h
+          assert 20<=off<len(payload)
+          dec=lzma.LZMADecompressor(format=lzma.FORMAT_ALONE,memlimit=256<<20)
+          raw=dec.decompress(payload[off:],max_length=64<<20)
+          assert 0<len(raw)<64<<20 and dec.eof,'Incomplete FV payload'
+          inner=volume(only((b for t,b,h in sections(raw) if t==0x17),'inner FV'))
+          required={'PadProbeResetDxe':'34508051-5c16-46c9-863d-8690f24d0264','PadInitrdDxe':'8f2aebe1-2dab-438b-a631-7bab1ed6f405','DarwinBoot':'1b64af87-8415-4b57-9b16-680d70913b9f'}
+          ufs='0d35cd8e-97ea-4f9a-96af-0f0d89f76567'
+          assert ufs not in outer and ufs not in inner,'UFSDxe present'
+          info={}
+          for name,key in required.items():
+              b=pe64(only((x for t,x,h in sections(inner[key][1]) if t==16),name))
+              candidates=list(base.rglob(name+'.efi'))
+              assert candidates and all(pe64(p.read_bytes()) for p in candidates)
+              info[name]={'bytes':len(b),'sha256':sha(b),'exact_build_copy':any(p.read_bytes()==b for p in candidates)}
+          # The named RAM descriptors in the linked SEC executable have a 32-byte inline name.
+          src=Path('Platforms/OnePlus/caihongPkg/Library/MemoryMapLib/MemoryMapLib.c').read_text()
+          rows=re.findall(r'"(PadRam\d+|DXE_Heap|UEFI_FD|Kernel|Display_Reserved)"\s*,\s*(0x[0-9a-f]+)\s*,\s*(0x[0-9a-f]+)',src,re.I)
+          assert len(rows)==15,len(rows)
+          assert not any(name in sec for name in [b'PadRam06',b'PadRam12'])
+          for name,a,n in rows:
+              assert struct.pack('<32sQQ',name.encode(),int(a,16),int(n,16)) in sec,('SEC descriptor mismatch',name)
+          shim=Path('offline-shim.bin').read_bytes()
+          assert len(shim)==112 and sha(shim)=='edf849b076d3ead454dd98e692cc6fb1e17c478ebe15dc131ce10fc8528d0f36','BootShim differs from v3'
+          assert struct.unpack_from('<QQ',shim,8)==(0xa7100000,len(shim)+len(image)) and shim[56:60]==b'ARMd'
+          report=dict(fd_sha256=sha(image),same_as_v41=sha(image)==previous,fd_bytes=len(image),inner_files=len(inner),SEC_descriptors_checked=len(rows),embedded=info,known_UFSDxe_found=False,shim_matches_v3=True,android_image_built=False,hardware_tested=False)
+          print(json.dumps(report,indent=2))
+          assert not report['same_as_v41'] and all(i['exact_build_copy'] for i in info.values())
+          assert info['DarwinBoot']['sha256']!='61457824c5e6bf65b78dac89105cf6f0bbe11d0e3048fa3383c6b348b5eb0330'
+          report.update(offline_only=True,hardware_tested=False,synthetic_cases=16044,expected_refusals=2)
+          summary='### PASS - bounded 8GB offline UEFI audit, no image exported\n\n    '+json.dumps(report,indent=2).replace('\n','\n    ')+'\n'
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:f.write(summary)
+          fd.unlink()
+          PY
+          cat "$log"

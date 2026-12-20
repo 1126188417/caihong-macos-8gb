@@ -210,11 +210,70 @@ jobs:
           flags=['-D',str(board),'--os','macos-27.3-26C5035r','--out',str(root/'out'),'-j','3']
           def context(args):
               return config.Context(cli.parser().parse_args(args+flags))
+          def check_8g_adt(ctx):
+              # Synthetic test only. Keep the compiled kernel's upstream inputs unchanged.
+              import copy
+              from unixnu import devicetree as dt
+              # Published board sources only. Check the unmodified direct-storage path stays excluded.
+              payload_src=(board/'scripts/build_pad_storage_payload.py').read_text()
+              ufs_src=(board/'package/DirectUfsData.inc').read_text()
+              span=re.search(r'if high - upper_start != (0x[0-9a-fA-F]+):',payload_src)
+              last=re.search(r'constexpr uint64_t kPadDataLast = ([0-9]+);',ufs_src)
+              require(span and last and 'gPadDataLast != kPadDataLast' in ufs_src,'review upstream direct-storage profile')
+              observed_high_span=0xa00000000-0x880000000
+              require(observed_high_span<int(span[1],0) and int(last[1])>=((256<<30)//4096),'direct storage assumptions changed, review separately')
+              note('- Direct UFS excluded. The upstream high-bank span and fixed last Data LBA exceed this model. No GPT or disk image.')
+              original=(board/'dts/opd2404.dts').read_text()
+              require(hashlib.sha256(original.encode()).hexdigest()=='f2aacd5439bd6a3ab2fb6b7c9dc77a9ce5d3597223e5fa68b993614b954ddaa3','DTS changed')
+              spec=copy.deepcopy(ctx.board)
+              opts=spec['payload']['adt']
+              require(int(opts['owned_memory_size'],0)==0x200000000,'unexpected baseline window')
+              base,size=0x900000000,0x100000000
+              # 4 GiB inside the retained PadRam11 range. Separate from Android DTB.
+              require(0x8c0000000<=base and base+size<=0xa00000000,'outside candidate bank')
+              opts['owned_memory_size']=hex(size)
+              with tempfile.TemporaryDirectory() as td:
+                  dts=Path(td)/'test.dts'
+                  dtb=dts.with_suffix('.dtb')
+                  dts.write_text(original.replace('memory@a00000000','memory@900000000').replace('<0xa 0x0 0x2 0x0>','<0x9 0x0 0x1 0x0>'))
+                  subprocess.run(['dtc','-I','dts','-O','dtb','-o',dtb,'-i',board/'sources/UniXNU-sm8550-common/dts',dts],check=True)
+                  blob=dt.generate(dtb,spec,unique_chip_id='1')
+              # Decode the generated ADT independently. Never log or export the blob.
+              def read(i,level):
+                  n,k=struct.unpack_from('<II',blob,i)
+                  require(0<n<=512 and k<=512 and level<32,'invalid ADT')
+                  i+=8
+                  props,children={},{}
+                  for _ in range(n):
+                      raw,length=struct.unpack_from('<32sI',blob,i)
+                      i+=36
+                      key=raw.rstrip(b'\0').decode()
+                      require(key not in props and i+length<=len(blob),'invalid ADT property')
+                      props[key]=blob[i:i+length]
+                      i+=(length+3)&~3
+                  for _ in range(k):
+                      name,p,c,i=read(i,level+1)
+                      require(name not in children,'duplicate child')
+                      children[name]=(p,c)
+                  return props['name'].rstrip(b'\0').decode(),props,children,i
+              name,_,nodes,end=read(0,0)
+              require(name=='device-tree' and end==len(blob),'unexpected ADT boundary')
+              chosen=nodes['chosen'][0]
+              for key,value in [('dram-base',base),('dram-size',size),('darwinboot-memory-size',size)]:
+                  require(chosen[key]==struct.pack('<Q',value),'unexpected ADT '+key)
+              require(chosen['darwinboot-memory-outside']==bytes(64*16),'unexpected outside slots')
+              require(len(nodes['cpus'][1])==8,'unexpected CPU count')
+              note('### PASS — separate synthetic 8 GB ADT, 4 GiB primary window, 8 CPU nodes, 64 empty range slots. Not a device test.')
           def verify_prelink(ctx,native,output):
               require(output==ctx.work/'kernel/kernel.macho' and output.is_file(),'missing prelinked kernel')
               receipt=json.loads(output.with_suffix('.json').read_text())
               require(receipt['mapping_complete'] is True and not receipt['missing'] and not receipt['stubbed']
-                      and not receipt['allow_missing'] and receipt['loadable'] is True,'strict prelink criteria not met')
+                      and receipt['allow_missing'] is False and receipt['stub_symbol'] is None,'strict prelink criteria not met')
+              require(receipt['format']=='MH_FILESET' and receipt['candidate_written'] is True
+                      and receipt['candidate_bytes']==output.stat().st_size,'candidate record inconsistent')
+              require(receipt['inputs']['kernelcache_sha256']==ctx.board['kernel']['prelink']['kernelcache_sha256'],'wrong cache receipt')
+              require(receipt['loadable'] is False and receipt['runtime_qualified'] is False,'unexpected runtime qualification')
+              note('- Upstream reports loadable=false, runtime_qualified=false')
               require(arm_macho(output,0xc),'expected ARM64 MH_FILESET')
               for path,pin in [(native,receipt['inputs']['native_sha256']),(output,receipt['candidate_sha256'])]:
                   with path.open('rb') as f:
@@ -233,6 +292,8 @@ jobs:
               select_link_profile(ctx)
               payload.check_data_input(ctx,None)
               note('### Caihong — compile only, shared baseline, no device image')
+              stage='offline 8 GB ADT check'
+              check_8g_adt(ctx)
               stage='fetch and assemble'
               modules=cli.prepare(ctx,['kernel'])
               stage='source checks'

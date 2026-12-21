@@ -1,32 +1,43 @@
 # caihong-macos-8gb
 
-一加平板 Pro OPD2404（caihong，8 GB + 256 GB）离线移植实验，基于 [UniXNU-caihong](https://github.com/breezeczz/UniXNU-caihong/tree/d6e55af82d1837190fa1b8ce22e22ba328f6c66d)。
+**一加平板 Pro · OPD2404 · SM8650 · 8 GB RAM + 256 GB UFS**
 
-**尚未验证完整 UEFI 或 macOS 真机启动。当前没有可刷入的镜像。** 保留现有系统和槽位。原版直连 UFS 的固定 Data 末端超出 256 GB 设备容量，不能套用原版分区布局。
+基于 [UniXNU-caihong](https://github.com/breezeczz/UniXNU-caihong/tree/d6e55af82d1837190fa1b8ce22e22ba328f6c66d) 的非官方 macOS 27.3 移植研究。2026-12-21 整理至 H6。目标是在保留系统完整性保护的前提下，判断这台小容量机型能否原生启动 macOS。
 
-## 2026-12-20 编译记录
+> [!WARNING]
+> **当前没有可刷入的 macOS 镜像。** 完整 UEFI、XNU 入口和 macOS 桌面均未经本机验证。保留 Arch 和现有槽位，勿套用原版直连 UFS 布局。即使清空整盘，原版固定末端仍超出本机容量。
 
-| 阶段 | 已验证 | 范围 |
+## 目前走到了哪里
+
+| 证据 | 已完成 | 尚未证明 |
 | --- | --- | --- |
-| [XNU 严格预链接](https://github.com/1126188417/caihong-macos-8gb/actions/runs/50561694594) | ARM64 内核和 26C5035r KernelCache，所选组件未解析引用和占位函数均为零 | CI 校验了公开测试用的签名头，未验证完整系统卷。上游仍报告 `loadable=false` 和 `runtime_qualified=false` |
-| [加载器解析](https://github.com/1126188417/caihong-macos-8gb/actions/runs/50568092263) | 主机运行上一版 DarwinBoot 解析逻辑，读取真实预链接内核的 10 个段和合成 ADT | 6 GiB 模拟窗口的连续需求为 260,259,840 字节，额外模拟 208 MiB 负载后为 478,363,648 字节 |
-| [8 GB UEFI 编译和固件卷检查](https://github.com/1126188417/caihong-macos-8gb/actions/runs/50569864138) | [b54b209](https://github.com/1126188417/caihong-macos-8gb/commit/b54b209325667870e29e526f619320634c5a3bc7) 编译了 4 MiB AARCH64 固件，核对 15 个 SEC 描述符和 3 个嵌入模块 | 使用上一行的两组布局大小。主机模拟 EFI 服务，保留复位探针，关闭 UFS 启动和探测，未导出固件 |
-
-本次编译记录中的 DarwinBoot 为 27,648 字节，SHA256 为 `4a94226e26955801a40e2a18ad0b3c0cf28fe6f2011e8e816faf030ad50f6ab6`。这是本次运行的记录，后续构建需重新核验。
-
-## 内存模型与复测
-
-[离线工作流](.github/workflows/caihong-8gb-bounded.yml) 在 main 分支修改该工作流文件时自动运行，也可手动运行。它在临时目录中检出固定版本的公开依赖，应用板级补丁，编译并测试修改后的分配代码，再用 EDK II 编译固件并检查内嵌模块。无需设备备份或密钥。
-
-- 合成设备树的高地址范围为 `[0x880000000, 0xa00000000)`，排除表和窗口外内存表各有 64 个槽。旧的固定 4 GiB 设备树不满足新入口条件。
-- 加载器从 6 GiB 起按 512 MiB 递减到 4 GiB，要求窗口不超出高地址范围，启动区连续，预留空间充足。成功后回填实际窗口大小。没有满足条件的候选则停止。
-- 16,044 个合成场景中有两次预期拒绝，均在附加负载组。样本由确定性测试生成，不代表真机成功概率。
-- 早期独立测试见 [XNU 排除表检查](tests/check_window.py) 和 [碎片模拟](tests/check_fragmentation.py)。最新固件的回归测试位于工作流的 `bounded-loader` 步骤。
+| 真机 · V8–V18 | Arch 临时启动，定制 DTB、initrd、复制及隔离 SEC 片段验证，最终返回 Arch | 完整固件初始化。V21 仅有模拟及镜像生成记录 |
+| [H1](https://github.com/1126188417/caihong-macos-8gb/actions/runs/50577727179) / [H3](https://github.com/1126188417/caihong-macos-8gb/actions/runs/50590228293) | 真实 XNU 预链接候选 142,770,176 字节，主机 FAT 回读、256 个压缩块比对通过 | 同一候选经目标 EFI 驱动交接、完整系统卷验证 |
+| [H4](https://github.com/1126188417/caihong-macos-8gb/actions/runs/50592067235) / H4B | 编译 4 MiB DEBUG UEFI，检查关键模块顺序。H4B 用合成文件测试读端 | DXE 真实调度、内核运行或首帧显示 |
+| H5 / H6 | 核实 Arch 硬件信息，复算内存、双帧与磁盘边界 | 固件实际内存归属、兼容的 256 GB 存储方案与可恢复性 |
 
 ## 下一次从这里继续
 
-1. 将新分配代码和本次重新构建的 XNU 放进同一轮主机测试，核对生成的 ADT、实际分配结果、交接参数与最终 EFI 映射。验证内存表在取图和退出启动服务之间变化时的行为。
-2. 独立核对 SMMU 寄存器范围、显示路径、复位与故障退出。当前模拟无法确认真实硬件状态。
-3. 在独立的离线模型中评估 256 GB 存储布局和系统卷输入。现有引导分区备份不含用户数据。保持直接存储和 Data 挂载关闭。
+**先读 [RESUME.md](RESUME.md)**。其中列出独立接手顺序、缺失输入、恢复条件和各项验收标准。旧版首页中的主机联测已由 H1/H3 部分完成，存储算术已在 H6 核对。下一轮优先解决能改变结论的证据缺口。
 
-仓库只保存代码和测试说明。不要提交设备备份、设备身份信息、私钥或系统镜像。
+- [实验时间线](docs/history.md) · 从最初采集、V 系列真机回执到 H4B、T08、H5 和 H6。
+- [构建索引](docs/builds.md) · 20 次 Actions 的固定提交、失败记录、版本与产物摘要。
+- [硬件档案](docs/hardware.md) · 设备树、8 GB 内存、显示、SMMU、时钟和 256 GB 存储约束。
+- [离线数据和复核方法](docs/evidence/README.md) · 包含脱敏输入、H6 数值结果、CI 元数据和独立复核脚本。
+- [上游问题 #2](https://github.com/breezeczz/UniXNU-caihong/issues/2) · 可选信息来源。所有已知结论和本地复核所需的数据都保存在本仓库内。
+
+## 不接平板也能复核
+
+从仓库根目录使用 Python 3.10 或更高版本运行。只使用标准库，不联网，不需要 sudo、密钥、系统镜像或个人备份。
+
+```bash
+python3 -I -B tests/check_archive.py
+```
+
+三组检查应显示 `OK`。它们复核存档中的数字，不能判定设备适合启动。原始 H6 工程报告的 37 项测试与这里的三组复核分开计数。
+
+## 项目决策
+
+保留普通 UEFI 的离线研究。Darwin/XNU 等待完整性保护及同一候选交接证据。完整桌面和设备写入暂停。现有数据排除了直接套用原模板的可能性，8 GB 硬件的最终可行性仍待验证。
+
+公开仓库只保存代码、文档和脱敏数据。请勿提交设备备份、私人固件、设备唯一标识、令牌、原始日志、Apple 系统镜像或个人文件。

@@ -1,0 +1,115 @@
+{
+  "display": [
+    {
+      "end_offsets": [
+        25440000,
+        44575232
+      ],
+      "first_pitch": 12000,
+      "fits": true,
+      "gap": 4352,
+      "max_first_pitch": 12002,
+      "overlap": 0,
+      "row_width_ok": true,
+      "second_pitch": 9024,
+      "spans": [
+        25440000,
+        19130880
+      ],
+      "tail_room": 513536
+    },
+    {
+      "end_offsets": [
+        25507840,
+        44575232
+      ],
+      "first_pitch": 12032,
+      "fits": false,
+      "gap": 0,
+      "max_first_pitch": 12002,
+      "overlap": 63488,
+      "row_width_ok": true,
+      "second_pitch": 9024,
+      "spans": [
+        25507840,
+        19130880
+      ],
+      "tail_room": 513536
+    }
+  ],
+  "memory": {
+    "candidate": {
+      "count": 51,
+      "dynamic": {
+        "PadRam07": {
+          "gunyah-cma": 50331648
+        }
+      },
+      "fixed": {},
+      "geometry_ok": true,
+      "outside": {},
+      "overlaps": [],
+      "ownership": "unknown"
+    },
+    "display": {
+      "arch_fixed": {},
+      "arch_ram_bytes": 45088768,
+      "ownership": "unknown",
+      "size": 45088768
+    },
+    "dynamic_bytes": 67108864,
+    "fixed_count": 32,
+    "high": {
+      "arch_bytes": 6335496192,
+      "covered": true,
+      "end": 42949672960,
+      "holes": [
+        9437184,
+        168820736
+      ],
+      "model_bytes": 6264193024,
+      "span": 6442450944,
+      "start": 36507222016
+    },
+    "upstream": {
+      "count": 53,
+      "dynamic": {
+        "PadRam07": {
+          "gunyah-cma": 50331648
+        }
+      },
+      "fixed": {
+        "PadRam06": {
+          "rmtfs": 4194304
+        }
+      },
+      "geometry_ok": false,
+      "outside": {
+        "PadRam12": 8589934592
+      },
+      "overlaps": [],
+      "ownership": "unknown"
+    }
+  },
+  "storage": {
+    "alternate_total_ok": false,
+    "block_count_matches": false,
+    "block_matches": true,
+    "edge_blocks_excluded": [
+      6,
+      5
+    ],
+    "endpoint_excess_blocks": 62480128,
+    "endpoint_excess_bytes": 255918604288,
+    "existing_triple": false,
+    "high_span_bytes": 6442450944,
+    "high_span_ok": false,
+    "internal_gap_bytes": 0,
+    "largest_internal_gap_bytes": 0,
+    "last_lba": 61305855,
+    "original_geometry_ok": false,
+    "required_bytes": 107374182400,
+    "total_ok": true,
+    "unallocated_ok": false
+  }
+}

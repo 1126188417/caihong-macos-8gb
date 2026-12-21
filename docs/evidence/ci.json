@@ -1,0 +1,292 @@
+{
+  "snapshot": "2026-12-21",
+  "repository": "1126188417/caihong-macos-8gb",
+  "baseline": "747eb242309a0779edeef9b9001654d445e8fb46",
+  "runs": [
+    {
+      "id": 50449401223,
+      "path": ".github/workflows/caihong-arm64-v3.yml",
+      "head_sha": "71a45cb7d95fa8ee7b65b78f3129527b51b47f35",
+      "conclusion": "success",
+      "created_at": "2026-12-19T05:32:38Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "V3 · ARM64 内存表和 BootShim，QEMU 与主机结果一致"
+    },
+    {
+      "id": 50450557876,
+      "path": ".github/workflows/caihong-uefi-v4.yml",
+      "head_sha": "c980b421d6da491e5738a28648456236d2b13fdf",
+      "conclusion": "failure",
+      "created_at": "2026-12-19T05:45:30Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "V4 · Mu_Basecore 缺 MIPI Sys-T 目录，EDK II 元数据阶段停止"
+    },
+    {
+      "id": 50451261580,
+      "path": ".github/workflows/caihong-uefi-v4.yml",
+      "head_sha": "245af3abcec3f1a0a956d0558a07bf11475abac3",
+      "conclusion": "success",
+      "created_at": "2026-12-19T05:53:28Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "V4.1 · 补齐依赖后编译 4 MiB AArch64 固件"
+    },
+    {
+      "id": 50458929692,
+      "path": ".github/workflows/caihong-uefi-v5.yml",
+      "head_sha": "5e04591841d6287fca26ec8e997b2aff5db2c050",
+      "conclusion": "success",
+      "created_at": "2026-12-19T07:17:17Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "V5 · 固件卷、SEC 描述符、嵌入模块复核"
+    },
+    {
+      "id": 50494720713,
+      "path": ".github/workflows/caihong-v14.yml",
+      "head_sha": "c674c443fc5bf949ddad7048a877b387e2a24801",
+      "conclusion": "success",
+      "created_at": "2026-12-19T13:45:13Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "V14 · 复制模拟，未交接"
+    },
+    {
+      "id": 50495446653,
+      "path": ".github/workflows/caihong-v15.yml",
+      "head_sha": "87d6563c9bdf6a5caf06d1593cfdcdabc0059bbe",
+      "conclusion": "success",
+      "created_at": "2026-12-19T13:52:51Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "V15 · Linux 入口交接模拟"
+    },
+    {
+      "id": 50496864242,
+      "path": ".github/workflows/caihong-v16.yml",
+      "head_sha": "59e2ba79a1ccfad91fcc14367e85032b6d51ef39",
+      "conclusion": "success",
+      "created_at": "2026-12-19T14:07:24Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "V16 · 4 MiB 复制及损坏反例模拟"
+    },
+    {
+      "id": 50504411623,
+      "path": ".github/workflows/caihong-v18.yml",
+      "head_sha": "2daf727bd0ef72bf5be4c923b9f0c426362ba3dc",
+      "conclusion": "success",
+      "created_at": "2026-12-19T15:22:36Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "V18 · SEC 入口片段模拟"
+    },
+    {
+      "id": 50507822270,
+      "path": ".github/workflows/caihong-v21.yml",
+      "head_sha": "17c23687b080c94ec8cdd65ab9a93fa532a1478e",
+      "conclusion": "success",
+      "created_at": "2026-12-19T15:56:16Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "V21 · 独立诊断 C 函数和栈模拟"
+    },
+    {
+      "id": 50512797900,
+      "path": ".github/workflows/caihong-xnu-compile.yml",
+      "head_sha": "b87089c9f164185d9d565348bfab290a864757c8",
+      "conclusion": "failure",
+      "created_at": "2026-12-19T16:44:23Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "XNU · 编译归档缺 OS/trusted-key.bin"
+    },
+    {
+      "id": 50515207815,
+      "path": ".github/workflows/caihong-xnu-headers.yml",
+      "head_sha": "97105bf4f04143e7be6ea543252b732af552099e",
+      "conclusion": "failure",
+      "created_at": "2026-12-19T17:07:36Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "XNU · 签名头通过，后续构建出现符号链接错误"
+    },
+    {
+      "id": 50516255049,
+      "path": ".github/workflows/caihong-xnu-headers.yml",
+      "head_sha": "2d425e3440239ee36d9f010051a2bc868af9d2d3",
+      "conclusion": "success",
+      "created_at": "2026-12-19T17:17:26Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "XNU · 原生链接通过，尚未预链接"
+    },
+    {
+      "id": 50517423470,
+      "path": ".github/workflows/caihong-kernel-input.yml",
+      "head_sha": "66ea5a05a7033fbeeace14395423cc6fc8f1e303",
+      "conclusion": "success",
+      "created_at": "2026-12-19T17:28:43Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "KernelCache · 124,518,400 字节 ARM64 输入检查"
+    },
+    {
+      "id": 50560636865,
+      "path": ".github/workflows/caihong-xnu-prelink.yml",
+      "head_sha": "deb315a886444731347fec4bd2b2be0afdb0a3ab",
+      "conclusion": "failure",
+      "created_at": "2026-12-20T00:40:53Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "预链接 · 报告不满足当轮严格验收条件"
+    },
+    {
+      "id": 50561694594,
+      "path": ".github/workflows/caihong-xnu-prelink.yml",
+      "head_sha": "0b89f2434c6adb5423275c4b011af80811d3808c",
+      "conclusion": "success",
+      "created_at": "2026-12-20T00:52:01Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "严格预链接 · 所选闭包未解析引用与占位函数均为 0"
+    },
+    {
+      "id": 50568092263,
+      "path": ".github/workflows/caihong-loader-fit.yml",
+      "head_sha": "f188e222afab2a8a7b0b2f7056eb046d151d3711",
+      "conclusion": "success",
+      "created_at": "2026-12-20T02:02:13Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "加载器 · 主机解析真实预链接候选，合成 ADT"
+    },
+    {
+      "id": 50569864138,
+      "path": ".github/workflows/caihong-8gb-bounded.yml",
+      "head_sha": "b54b209325667870e29e526f619320634c5a3bc7",
+      "conclusion": "success",
+      "created_at": "2026-12-20T02:21:10Z",
+      "run_attempt": 1,
+      "event": "push",
+      "summary": "UEFI · RELEASE 有界分配与固件卷检查"
+    },
+    {
+      "id": 50577727179,
+      "path": ".github/workflows/caihong-8gb-handoff.yml",
+      "head_sha": "3c1ddf4772708a704b14665aab2a5d68e9d38385",
+      "conclusion": "success",
+      "created_at": "2026-12-20T03:51:17Z",
+      "run_attempt": 1,
+      "event": "push",
+      "summary": "H1 · 同一作业重建和主机交接模拟"
+    },
+    {
+      "id": 50590228293,
+      "path": ".github/workflows/caihong-8gb-h3.yml",
+      "head_sha": "e9d69909aca0372683cb145b059106dbdbda73d5",
+      "conclusion": "success",
+      "created_at": "2026-12-20T06:16:45Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "H3 · 真实候选主机 FAT 往返及 256 块比对"
+    },
+    {
+      "id": 50592067235,
+      "path": ".github/workflows/caihong-8gb-h4.yml",
+      "head_sha": "747eb242309a0779edeef9b9001654d445e8fb46",
+      "conclusion": "success",
+      "created_at": "2026-12-20T06:37:18Z",
+      "run_attempt": 1,
+      "event": "workflow_dispatch",
+      "summary": "H4 · DEBUG 固件与关键驱动顺序"
+    }
+  ],
+  "firmware_receipts": {
+    "50569864138": {
+      "fd_sha256": "24f901f039244359410c62301fe39ab097d2e8ebf34ff489b60e06e262c9e7ff",
+      "same_as_v41": false,
+      "fd_bytes": 4194304,
+      "inner_files": 48,
+      "SEC_descriptors_checked": 15,
+      "embedded": {
+        "PadProbeResetDxe": {
+          "bytes": 3584,
+          "sha256": "5c1c670d4aec282f118d0d8c3d8f358fd0b34342f280c49b70c16c0d12297dd5",
+          "exact_build_copy": true
+        },
+        "PadInitrdDxe": {
+          "bytes": 14336,
+          "sha256": "6f5789e38316f798d3c2166b2f1a65f1323bbdf180d2ed404f355aae0a105c97",
+          "exact_build_copy": true
+        },
+        "DarwinBoot": {
+          "bytes": 27648,
+          "sha256": "4a94226e26955801a40e2a18ad0b3c0cf28fe6f2011e8e816faf030ad50f6ab6",
+          "exact_build_copy": true
+        }
+      },
+      "known_UFSDxe_found": false,
+      "shim_matches_v3": true,
+      "android_image_built": false,
+      "hardware_tested": false
+    },
+    "50592067235": {
+      "fd_sha256": "554662a4805f2df4b06943ab940349a0fb8d00f2cac7e8adb42c6c6da82c104e",
+      "same_as_v41": false,
+      "fd_bytes": 4194304,
+      "inner_files": 48,
+      "SEC_descriptors_checked": 15,
+      "embedded": {
+        "PadProbeResetDxe": {
+          "bytes": 12288,
+          "sha256": "5c506cbc78efa38aedfba2fda460f8457d39b5b7c8dc28ed9b4c9102f66914f4",
+          "exact_build_copy": true
+        },
+        "PadInitrdDxe": {
+          "bytes": 22528,
+          "sha256": "0fdb548505d2fa79c19bdefcd215f8be8b9f1a360cb163672f761b6537dc200b",
+          "exact_build_copy": true
+        },
+        "DarwinBoot": {
+          "bytes": 36864,
+          "sha256": "6351877f2bfb4efbe1eaee7c8b7aa92caebdb05257b1ed084374949723a54dac",
+          "exact_build_copy": true
+        },
+        "UniXNURamDiskDxe": {
+          "bytes": 17408,
+          "sha256": "5cc189b8ac445aebc46c6940de0bcf8f71210cb07213998af711cc24047f3469",
+          "exact_build_copy": true
+        }
+      },
+      "known_UFSDxe_found": false,
+      "shim_matches_v3": true,
+      "android_image_built": false,
+      "hardware_tested": false
+    }
+  },
+  "kernel_receipts": [
+    {
+      "id": 50561694594,
+      "bytes": 142770176,
+      "sha256": "c86035f85c76fb7a798324abe949a02c5cff3a401c4485c23335dba02facc065"
+    },
+    {
+      "id": 50568092263,
+      "bytes": 142770176,
+      "sha256": "9059a6eaac66b895ccd4f589b500d2ce9b4a63b7ac17e87f2fe1019accbadf90"
+    },
+    {
+      "id": 50577727179,
+      "bytes": 142770176,
+      "sha256": "c1f336f99254bc151ee9a46885fa06dd682f17b6cac69d05ced0aa51d03f0d7b"
+    },
+    {
+      "id": 50590228293,
+      "bytes": 142770176,
+      "sha256": "15d3ef64ee93f98852247d75eeb12795af8e67561f8b194bc3c0211e894460a4"
+    }
+  ]
+}

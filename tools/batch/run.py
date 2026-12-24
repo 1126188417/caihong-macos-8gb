@@ -1,0 +1,172 @@
+"""Run independent checks to completion. Never package or export firmware."""
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from profiles import CASES, PROBE, LOADER, flags, guard, validate
+from sources import PINS, STAGE, ROOT, simulation, stage_scripts, script, section
+
+REPORT = ROOT / "batch-report.json"
+results = {}
+log = None
+
+
+def publish():
+    data = dict(commit=os.getenv("GITHUB_SHA"), inputs=PINS, results=results,
+                hardware_tested=False, android_image_built=False, xnu_built=False)
+    REPORT.write_text(json.dumps(data, indent=2) + "\n")
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        lines = ["## Caihong 8GB · offline batch", "",
+                 "No device test, Android image, XNU or macOS build.", "",
+                 "|Check|Result|Seconds|Evidence or first error|", "|---|---|---:|---|"]
+        for key, row in results.items():
+            note = html.escape(row["note"]).replace("|", "&#124;").replace(chr(96), "'")
+            lines.append(f"|{key}|{row['status']}|{row['seconds']}|<code>{note}</code>|")
+        Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(lines) + "\n")
+
+
+def run_step(name, action, *deps):
+    global log
+    blocked = [key for key in deps if results[key]["status"] != "PASS"]
+    start = time.monotonic()
+    print(f"::group::{name}", flush=True)
+    with tempfile.TemporaryFile(mode="w+") as log:
+        try:
+            if blocked:
+                row = dict(status="SKIP", note="Requires " + ", ".join(blocked))
+            else:
+                note, details = action()
+                row = dict(status="PASS", note=note, details=details)
+        except Exception as exc:
+            log.seek(0)
+            lines = log.read().splitlines()
+            errors = [s for s in lines if re.search(
+                r"(?i)fatal:|error:|error [0-9a-f]{4}:|undefined symbol|no such file|not found", s)]
+            for line in list(dict.fromkeys(errors[:10] + lines[-18:])):
+                print("  " + line[:420])
+            msg = (errors or lines[-1:] or [str(exc)])[0] if isinstance(
+                exc, subprocess.CalledProcessError) else str(exc)
+            row = dict(status="FAIL", note=(msg or type(exc).__name__)[:240])
+    row["seconds"] = round(time.monotonic() - start, 1)
+    results[name] = row
+    print(name, row["status"], row["note"], flush=True)
+    print("::endgroup::", flush=True)
+    publish()
+
+
+def batch(root):
+    ws = root / "mu"
+    out = root / "checks"
+    out.mkdir()
+    env = dict(os.environ, root=str(root), out_dir=str(out),
+               GITHUB_STEP_SUMMARY=str(root / "internal.md"),
+               CLANG_BIN="/usr/lib/llvm-18/bin/", PATH="/usr/lib/llvm-18/bin/:" + os.environ["PATH"])
+    sources = {}
+    builds = set()
+
+    def execute(argv, cwd=root, stdin=None, capture=False):
+        return subprocess.run(argv, cwd=cwd, env=env, input=stdin, text=True, check=True,
+                              stdout=subprocess.PIPE if capture else log, stderr=log).stdout
+
+    def setup():
+        code = section(script("v21"), "/usr/bin/python3 -m venv env", "cat > probe.s")
+        execute(["bash", "-euc", code])
+        return "Shared Unicorn 2.1.4", {}
+
+    def simulate(key):
+        sub = root / key
+        sub.mkdir()
+        (sub / "env").symlink_to(root / "env", target_is_directory=True)
+        execute(["bash", "-c", simulation(key)], sub)
+        report = json.loads((sub / "summary.json").read_text())
+        return "Synthetic ARM64 only", report
+
+    run_step("Unicorn", setup)
+    for key in PINS:
+        if key != STAGE:
+            run_step(key, lambda: simulate(key), "Unicorn")
+
+    def stage():
+        sources["scripts"], sources["env"], sources["inspect"] = stage_scripts()
+        return "Pinned workflow, Python and Bash parsed", {}
+
+    def prepare(key):
+        execute(["bash", "-c", sources["scripts"][key]])
+        return {"fetch": "Source pins checked", "overlay": "8GB Stage 1 memory map",
+                "bounded": "16,044 synthetic cases + negative controls",
+                "tools": "Shared BaseTools", "shim": "BootShim assembled"}[key], {}
+
+    def probe():
+        raw = (ws / PROBE).read_bytes()
+        sources["patched"] = validate(raw)
+        sources["baseline"] = raw.decode()
+        return "5 probe profiles + 3 invalid combinations", {}
+
+    run_step("syntax", stage)
+    for key, dep in [("fetch","syntax"), ("overlay","fetch"), ("bounded","overlay"),
+                     ("tools","fetch"), ("shim","overlay")]:
+        run_step(key, lambda: prepare(key), dep)
+    run_step("probe preflight", probe, "overlay")
+
+    def build(name, values):
+        opts = flags(values)
+        manifest = {"FD_BASE":"0xa7100000", "FD_SIZE":"0x400000", "FD_BLOCKS":1024,
+                    "DEVICE_MODEL":0, "ENABLE_SECUREBOOT":0, "PAD_RAMDISK_ONLY":1,
+                    "PAD_UFS_BOOT":0, **opts}
+        folder = "Build/caihongPkg"
+        if values[0]:
+            folder = manifest["PAD_PROBE_OUTPUT"] = "Build/batch-" + name
+        if (ws / folder).exists():
+            raise ValueError("refusing stale build directory " + folder)
+        if "loader" not in sources:
+            sources["loader"] = (ws / LOADER).read_text()
+        (ws / LOADER).write_text(sources["loader"] + guard({
+            "PAD_PROBE_HANDOFF_WATCHDOG": values[2], "PAD_KEEP_FIRMWARE_DISPLAY": values[4],
+            "PAD_PROBE_UFS_FAT": 0}))
+        if values[0]:
+            source = sources["patched" if values[1] else "baseline"]
+            checks = {k:v for k,v in opts.items() if k != "PAD_PROBE_RESET"}
+            checks.update({"PAD_PROBE_UFS_" + k: 0 for k in ("READ","EARLY","GOP","FAT")})
+            (ws / PROBE).write_text(source + guard(checks))
+        args = ["-p", "Platforms/OnePlus/caihongPkg/caihong.dsc", "-a", "AARCH64",
+                "-b", "RELEASE", "-t", "CLANGPDB", "-n", "4"]
+        for k,v in manifest.items():
+            args.extend(["-D", f"{k}={v}"])
+        cmd = 'set -euo pipefail\n' + sources["env"] + 'cd "$WORKSPACE"\nexec build "$@"'
+        execute(["bash", "-c", cmd, "build", *args])
+        fd = ws / folder / "RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd"
+        audit = json.loads(execute(["python3", "-I", "-", str(ws), str(out), str(values[0]), str(fd)],
+                                   stdin=sources["inspect"], capture=True))
+        digest = audit["fd_sha256"]
+        if digest in builds:
+            raise ValueError("duplicate firmware across distinct profiles")
+        builds.add(digest)
+        return "4 MiB / 14 SEC / " + digest[:12], dict(flags=manifest, audit=audit)
+
+    for name, values in CASES.items():
+        deps = ["bounded", "tools", "shim"]
+        if values[0]:
+            deps.append("probe preflight")
+        run_step(name, lambda: build(name, values), *deps)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--check":
+        stage_scripts()
+        for name in PINS:
+            if name != STAGE:
+                subprocess.run(["bash", "-n"], input=simulation(name), text=True, check=True)
+        validate(Path(sys.argv[2]).read_bytes())
+        print("PASS pinned scripts, syntax and probe preflight only")
+    elif len(sys.argv) == 1:
+        with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
+            batch(Path(tmp))
+        sys.exit(int(any(row["status"] != "PASS" for row in results.values())))
+    else:
+        sys.exit("usage: run.py [--check path/to/PadProbeResetDxe.c]")

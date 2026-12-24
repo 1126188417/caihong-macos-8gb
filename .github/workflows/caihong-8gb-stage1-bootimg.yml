@@ -511,8 +511,8 @@ jobs:
               -D FD_BASE=0xa7100000 -D FD_SIZE=0x400000 -D FD_BLOCKS=1024 \
               -D DEVICE_MODEL=0 -D ENABLE_SECUREBOOT=0 \
               -D PAD_RAMDISK_ONLY=1 -D PAD_PROBE_RESET=1 -D PAD_UFS_BOOT=0 \
-              -D PAD_PROBE_HANDOFF_WATCHDOG=1 -D PAD_PANEL_ALPHA_PATTERN=1 \
-              -D PAD_KEEP_FIRMWARE_DISPLAY=1 \
+              -D PAD_PROBE_HANDOFF_WATCHDOG=1 -D PAD_DISPLAY_HANDOFF=1 \
+              -D PAD_PANEL_ALPHA_PATTERN=1 -D PAD_KEEP_FIRMWARE_DISPLAY=1 \
               >"$log" 2>&1 || { grep -iE 'error|fatal|failed' "$log" | head -25 || true; tail -50 "$log"; exit 1; }
             cp Build/caihongProbePkg/RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd "$out_dir/SILICIUM_UEFI-display-combo.fd"
           fi

@@ -15,6 +15,7 @@
 | [H1](https://github.com/1126188417/caihong-macos-8gb/actions/runs/50577727179) / [H3](https://github.com/1126188417/caihong-macos-8gb/actions/runs/50590228293) | 真实 XNU 预链接候选 142,770,176 字节，主机 FAT 回读、256 个压缩块比对通过 | 同一候选经目标 EFI 驱动交接、完整系统卷验证 |
 | [H4](https://github.com/1126188417/caihong-macos-8gb/actions/runs/50592067235) / H4B | 编译 4 MiB DEBUG UEFI，检查关键模块顺序。H4B 用合成文件测试读端 | DXE 真实调度、内核运行或首帧显示 |
 | H5 / H6 | 核实 Arch 硬件信息，复算内存、双帧与磁盘边界 | 固件实际内存归属、兼容的 256 GB 存储方案与可恢复性 |
+| Stage 1 真机（2026-12-24/25） | 纯 RAM `fastboot boot`：`boot-8gb-reset-probe-v2.img` 黑屏后自动重启回 B 槽 Arch，证明 UEFI 已进 DXE 且 `PadProbeResetDxe` 生效；`boot-8gb-interactive-v2.img` 一直黑屏 | 首帧显示路径（`SimpleFbDxe` / ABL 帧缓冲复用）、v4 头在 ABL 的拒载原因、同一候选的 XNU 交接 |
 
 ## 下一次从这里继续
 
@@ -38,6 +39,6 @@ python3 -I -B tests/check_archive.py
 
 ## 项目决策
 
-保留普通 UEFI 的离线研究。Darwin/XNU 等待完整性保护及同一候选交接证据。完整桌面和设备写入暂停。现有数据排除了直接套用原模板的可能性，8 GB 硬件的最终可行性仍待验证。
+保留普通 UEFI 的离线研究。Stage 1 真机已确认 UEFI 进入 DXE，当前只追显示输出链，不做设备写入。Darwin/XNU 等待完整性保护及同一候选交接证据。完整桌面和设备写入暂停。现有数据排除了直接套用原模板的可能性，8 GB 硬件的最终可行性仍待验证。
 
 公开仓库只保存代码、文档和脱敏数据。请勿提交设备备份、私人固件、设备唯一标识、令牌、原始日志、Apple 系统镜像或个人文件。

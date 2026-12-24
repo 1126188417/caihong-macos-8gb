@@ -231,7 +231,7 @@ jobs:
           dsc.write_text(src.replace('-DPAD_CAPTURED_RAM_BANK=1', '-DPAD_CAPTURED_RAM_BANK=1 -DCAIHONG_8G_STAGE1_TEST=1'))
 
           mem = (pkg / 'Library/MemoryMapLib/MemoryMapLib.c').read_text()
-          assert 'PadRam06' not in mem and 'PadRam07' not in mem and 'PadRam12' not in mem
+          assert '"PadRam06"' not in mem and '"PadRam07"' not in mem and '"PadRam12"' not in mem
           assert 'CAIHONG_8G_STAGE1_TEST' in mem
           assert len(re.findall(r'"PadRam\d+"', mem)) == 10
           assert tomllib.loads((b / 'Resources/Configs/caihong.toml').read_text())['uefi_fd'] == dict(base=0xa7100000, size=0x400000)

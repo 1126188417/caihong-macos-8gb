@@ -9,6 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import diagnostics as diag
 from profiles import CASES, PROBE, LOADER, flags, guard, validate
 from sources import PINS, STAGE, ROOT, simulation, stage_scripts, script, section
 
@@ -118,6 +119,18 @@ def batch(root):
         run_step(key, lambda: prepare(key), dep)
     run_step("probe preflight", probe, "overlay")
 
+    def ranges():
+        return diag.read_map(ws / diag.PKG / "Library/MemoryMapLib/MemoryMapLib.c")
+
+    def host():
+        return diag.callbacks((ws / PROBE).read_bytes(), (ws / diag.FB).read_bytes(),
+                              (ws / diag.PKG / "caihong.dsc").read_text(), ranges(), out, execute)
+
+    run_step("DDR vs Arch", lambda: ("50 entries, 21 ranges and 3 negative controls",
+                                    diag.memory(ranges())), "overlay")
+    run_step("DXE host", host, "overlay")
+    run_step("menu reset", lambda: diag.menu(root / "unixnu"), "fetch")
+
     def build(name, values):
         opts = flags(values)
         manifest = {"FD_BASE":"0xa7100000", "FD_SIZE":"0x400000", "FD_BLOCKS":1024,
@@ -152,7 +165,8 @@ def batch(root):
         if digest in builds:
             raise ValueError("duplicate firmware across distinct profiles")
         builds.add(digest)
-        return "4 MiB / 14 SEC / " + digest[:12], dict(flags=manifest, audit=audit)
+        order = ">".join(audit["apriori"])
+        return f"50 DDR / {order} / {digest[:12]}", dict(flags=manifest, audit=audit)
 
     for name, values in CASES.items():
         deps = ["bounded", "tools", "shim"]

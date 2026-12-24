@@ -58,6 +58,11 @@ def stage_scripts():
     env = section(body, 'export WORKSPACE=', 'mkdir "$CONF_PATH"')
     shim = section(body, 'stage=BootShim', 'stage=ramdisk-menu')
     inspect = section(body, 'import gzip, hashlib, json, lzma,', "dtb = (out_dir /")
+    marker = "    return {'fd_sha256': sha(image)"
+    assert inspect.count(marker) == 1
+    inspect = inspect.replace(marker, "    extra = inspect_stage(inner,sec,src_mem,expect_probe_reset,sections,only,pe64,sha)\n" +
+                              marker.replace("return {", "return {**extra, "))
+    inspect += "\n" + Path(__file__).with_name("fv_checks.py").read_text()
     inspect += """
 report = audit_fd(Path(sys.argv[4]), has_probe)
 print(json.dumps(report))

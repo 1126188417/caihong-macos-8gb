@@ -1,0 +1,31 @@
+"""Extra checks run inside the isolated FV reader against actual compiled files."""
+import re
+import struct
+import uuid
+
+
+def inspect_stage(inner, sec, source, expect_probe, sections, only, pe64, sha):
+    entries = re.findall(r'"(\w+)"\s*,\s*(0x\w+),\s*(0x\w+)',
+                         source.split("// Other Memory Regions")[0])
+    assert len(entries) == 50, "Stage 1 DDR count"
+    for name, a, n in entries:
+        data = struct.pack("<32sQQ", name.encode(), int(a,16), int(n,16))
+        assert data in sec, "missing SEC range " + name
+    ids = dict(timer="49ea041e-6752-42ca-b0b1-7344fe2546b7",
+               probe="34508051-5c16-46c9-863d-8690f24d0264",
+               simplefb="dcfd1e6d-788d-4ffc-8e1b-ca2f75651a92")
+    apriori = "fc510ee7-ffdc-11d4-bd41-0080c73c8881"
+    raw = only((b for t,b,h in sections(inner[apriori][1]) if t==0x19), "DXE APRIORI raw")
+    assert len(raw)%16==0
+    order = [str(uuid.UUID(bytes_le=raw[i:i+16])) for i in range(0,len(raw),16)]
+    assert (ids["probe"] in order)==expect_probe
+    if not expect_probe:
+        del ids["probe"]
+    actual = {}
+    for name, key in ids.items():
+        assert order.count(key)==1, "APRIORI " + name
+        pe=pe64(only((b for t,b,h in sections(inner[key][1]) if t==16), name))
+        actual[name]={"index":order.index(key),"pe_sha256":sha(pe)}
+    indices = [v["index"] for v in actual.values()]
+    assert indices==sorted(indices), "unexpected APRIORI order"
+    return dict(ddr_ranges=len(entries),apriori=actual,dispatch_observed=False)

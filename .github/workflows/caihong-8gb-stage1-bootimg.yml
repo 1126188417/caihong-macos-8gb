@@ -506,17 +506,17 @@ jobs:
 
             stage=EDK-II-display-combo
             echo 'Building caihong RELEASE AARCH64 RAM-disk display-combo firmware (alpha pattern + handoff watchdog)'
-            python3 -I - <<'PY'
-            import os
-            from pathlib import Path
-            p = Path('Platforms/OnePlus/caihongPkg/caihong.dsc')
-            src = p.read_text()
-            Path(os.environ['RUNNER_TEMP'], 'caihong-combo-dsc.orig').write_text(src)
-            for key in ('PAD_PROBE_HANDOFF_WATCHDOG', 'PAD_DISPLAY_HANDOFF', 'PAD_PANEL_ALPHA_PATTERN', 'PAD_KEEP_FIRMWARE_DISPLAY'):
-                old = f'  DEFINE {key}'
-                line = next(x for x in src.splitlines() if x.startswith(old))
-                src = src.replace(line, f'  DEFINE {key} = 1', 1)
-            p.write_text(src)
+          python3 -I - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path('Platforms/OnePlus/caihongPkg/caihong.dsc')
+          src = p.read_text()
+          Path(os.environ['RUNNER_TEMP'], 'caihong-combo-dsc.orig').write_text(src)
+          for key in ('PAD_PROBE_HANDOFF_WATCHDOG', 'PAD_DISPLAY_HANDOFF', 'PAD_PANEL_ALPHA_PATTERN', 'PAD_KEEP_FIRMWARE_DISPLAY'):
+              old = f'  DEFINE {key}'
+              line = next(x for x in src.splitlines() if x.startswith(old))
+              src = src.replace(line, f'  DEFINE {key} = 1', 1)
+          p.write_text(src)
           PY
             build -p Platforms/OnePlus/caihongPkg/caihong.dsc \
               -a AARCH64 -b RELEASE -t CLANGPDB -n "$(nproc)" \
@@ -528,11 +528,11 @@ jobs:
               -D PAD_PROBE_OUTPUT=Build/caihongComboPkg \
               >"$log" 2>&1 || { grep -iE 'error|fatal|failed' "$log" | head -25 || true; tail -50 "$log"; exit 1; }
             cp Build/caihongComboPkg/RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd "$out_dir/SILICIUM_UEFI-display-combo.fd"
-            python3 -I - <<'PY'
-            import os
-            from pathlib import Path
-            Path('Platforms/OnePlus/caihongPkg/caihong.dsc').write_text(
-                Path(os.environ['RUNNER_TEMP'], 'caihong-combo-dsc.orig').read_text())
+          python3 -I - <<'PY'
+          import os
+          from pathlib import Path
+          Path('Platforms/OnePlus/caihongPkg/caihong.dsc').write_text(
+              Path(os.environ['RUNNER_TEMP'], 'caihong-combo-dsc.orig').read_text())
           PY
           fi
 

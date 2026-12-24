@@ -518,6 +518,17 @@ jobs:
               src = src.replace(line, f'  DEFINE {key} = 1', 1)
               src = src.replace(f'-D{key}=$({key})', f'-D{key}=1')
           p.write_text(src)
+          sources = [
+              Path('Platforms/OnePlus/caihongPkg/Drivers/PadProbeResetDxe/PadProbeResetDxe.c'),
+              Path('DarwinBootPkg/Driver/DarwinBoot.c'),
+          ]
+          for src_path in sources:
+              text = src_path.read_text()
+              Path(os.environ['RUNNER_TEMP'], src_path.name + '.orig').write_text(text)
+              src_path.write_text(
+                  text.splitlines(True)[0]
+                  + '\n#undef PAD_PROBE_HANDOFF_WATCHDOG\n#define PAD_PROBE_HANDOFF_WATCHDOG 1\n'
+                  + ''.join(text.splitlines(True)[1:]))
           PY
             build -p Platforms/OnePlus/caihongPkg/caihong.dsc \
               -a AARCH64 -b RELEASE -t CLANGPDB -n "$(nproc)" \
@@ -534,6 +545,11 @@ jobs:
           from pathlib import Path
           Path('Platforms/OnePlus/caihongPkg/caihong.dsc').write_text(
               Path(os.environ['RUNNER_TEMP'], 'caihong-combo-dsc.orig').read_text())
+          for name in ('PadProbeResetDxe.c', 'DarwinBoot.c'):
+              Path({
+                  'PadProbeResetDxe.c': 'Platforms/OnePlus/caihongPkg/Drivers/PadProbeResetDxe/PadProbeResetDxe.c',
+                  'DarwinBoot.c': 'DarwinBootPkg/Driver/DarwinBoot.c',
+              }[name]).write_text(Path(os.environ['RUNNER_TEMP'], name + '.orig').read_text())
           PY
           fi
 

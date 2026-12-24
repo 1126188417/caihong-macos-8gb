@@ -517,7 +517,7 @@ jobs:
                 line = next(x for x in src.splitlines() if x.startswith(old))
                 src = src.replace(line, f'  DEFINE {key} = 1', 1)
             p.write_text(src)
-            PY
+          PY
             build -p Platforms/OnePlus/caihongPkg/caihong.dsc \
               -a AARCH64 -b RELEASE -t CLANGPDB -n "$(nproc)" \
               -D FD_BASE=0xa7100000 -D FD_SIZE=0x400000 -D FD_BLOCKS=1024 \
@@ -533,7 +533,7 @@ jobs:
             from pathlib import Path
             Path('Platforms/OnePlus/caihongPkg/caihong.dsc').write_text(
                 Path(os.environ['RUNNER_TEMP'], 'caihong-combo-dsc.orig').read_text())
-            PY
+          PY
           fi
 
           stage=BootShim

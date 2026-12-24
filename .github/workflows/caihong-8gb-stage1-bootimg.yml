@@ -516,6 +516,7 @@ jobs:
               old = f'  DEFINE {key}'
               line = next(x for x in src.splitlines() if x.startswith(old))
               src = src.replace(line, f'  DEFINE {key} = 1', 1)
+              src = src.replace(f'-D{key}=$({key})', f'-D{key}=1')
           p.write_text(src)
           PY
             build -p Platforms/OnePlus/caihongPkg/caihong.dsc \

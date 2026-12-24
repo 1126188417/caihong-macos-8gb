@@ -87,6 +87,11 @@ def batch(root):
         report = json.loads((sub / "summary.json").read_text())
         return "Synthetic ARM64 only", report
 
+    def archive():
+        execute([sys.executable, "-I", "-B", str(ROOT / "tests/check_archive.py")])
+        return "H6 memory, display and storage arithmetic", {}
+
+    run_step("archive", archive)
     run_step("Unicorn", setup)
     for key in PINS:
         if key != STAGE:
@@ -105,7 +110,6 @@ def batch(root):
     def probe():
         raw = (ws / PROBE).read_bytes()
         sources["patched"] = validate(raw)
-        sources["baseline"] = raw.decode()
         return "5 probe profiles + 3 invalid combinations", {}
 
     run_step("syntax", stage)
@@ -125,6 +129,7 @@ def batch(root):
         if (ws / folder).exists():
             raise ValueError("refusing stale build directory " + folder)
         if "loader" not in sources:
+            sources["baseline"] = (ws / PROBE).read_text()
             sources["loader"] = (ws / LOADER).read_text()
         (ws / LOADER).write_text(sources["loader"] + guard({
             "PAD_PROBE_HANDOFF_WATCHDOG": values[2], "PAD_KEEP_FIRMWARE_DISPLAY": values[4],
@@ -151,7 +156,7 @@ def batch(root):
 
     for name, values in CASES.items():
         deps = ["bounded", "tools", "shim"]
-        if values[0]:
+        if values[1]:
             deps.append("probe preflight")
         run_step(name, lambda: build(name, values), *deps)
 

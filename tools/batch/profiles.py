@@ -17,7 +17,7 @@ CASES = {
 }
 PROBE = Path("Platforms/OnePlus/caihongPkg/Drivers/PadProbeResetDxe/PadProbeResetDxe.c")
 LOADER = Path("BoardDarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c")
-PIN = "70e489023e5606f7ad27838fd8fa81ee0b638cd3f3293a248675df0a24c754c6"
+PIN = "19762f04faef4cdb172e457fdc28bd041cdbb170ed055251a963bd5e02392bc8"
 
 
 def flags(values):

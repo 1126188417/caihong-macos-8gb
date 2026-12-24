@@ -503,54 +503,6 @@ jobs:
               -D PAD_RAMDISK_ONLY=1 -D PAD_PROBE_RESET=1 -D PAD_UFS_BOOT=0 \
               >"$log" 2>&1 || { grep -iE 'error|fatal|failed' "$log" | head -25 || true; tail -50 "$log"; exit 1; }
             cp Build/caihongProbePkg/RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd "$out_dir/SILICIUM_UEFI-reset-probe.fd"
-
-            stage=EDK-II-display-combo
-            echo 'Building caihong RELEASE AARCH64 RAM-disk display-combo firmware (alpha pattern + handoff watchdog)'
-          python3 -I - <<'PY'
-          import os
-          from pathlib import Path
-          p = Path('Platforms/OnePlus/caihongPkg/caihong.dsc')
-          src = p.read_text()
-          Path(os.environ['RUNNER_TEMP'], 'caihong-combo-dsc.orig').write_text(src)
-          for key in ('PAD_PROBE_HANDOFF_WATCHDOG', 'PAD_DISPLAY_HANDOFF', 'PAD_PANEL_ALPHA_PATTERN', 'PAD_KEEP_FIRMWARE_DISPLAY'):
-              old = f'  DEFINE {key}'
-              line = next(x for x in src.splitlines() if x.startswith(old))
-              src = src.replace(line, f'  DEFINE {key} = 1', 1)
-              src = src.replace(f'-D{key}=$({key})', f'-D{key}=1')
-          p.write_text(src)
-          sources = [
-              Path('Platforms/OnePlus/caihongPkg/Drivers/PadProbeResetDxe/PadProbeResetDxe.c'),
-              Path('BoardDarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c'),
-          ]
-          for src_path in sources:
-              text = src_path.read_text()
-              Path(os.environ['RUNNER_TEMP'], src_path.name + '.orig').write_text(text)
-              src_path.write_text(
-                  text.splitlines(True)[0]
-                  + '\n#undef PAD_PROBE_HANDOFF_WATCHDOG\n#define PAD_PROBE_HANDOFF_WATCHDOG 1\n'
-                  + ''.join(text.splitlines(True)[1:]))
-          PY
-            build -p Platforms/OnePlus/caihongPkg/caihong.dsc \
-              -a AARCH64 -b RELEASE -t CLANGPDB -n "$(nproc)" \
-              -D FD_BASE=0xa7100000 -D FD_SIZE=0x400000 -D FD_BLOCKS=1024 \
-              -D DEVICE_MODEL=0 -D ENABLE_SECUREBOOT=0 \
-              -D PAD_RAMDISK_ONLY=1 -D PAD_PROBE_RESET=1 -D PAD_UFS_BOOT=0 \
-              -D PAD_PROBE_HANDOFF_WATCHDOG=1 -D PAD_DISPLAY_HANDOFF=1 \
-              -D PAD_PANEL_ALPHA_PATTERN=1 -D PAD_KEEP_FIRMWARE_DISPLAY=1 \
-              -D PAD_PROBE_OUTPUT=Build/caihongComboPkg \
-              >"$log" 2>&1 || { grep -iE 'error|fatal|failed' "$log" | head -25 || true; tail -50 "$log"; exit 1; }
-            cp Build/caihongComboPkg/RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd "$out_dir/SILICIUM_UEFI-display-combo.fd"
-          python3 -I - <<'PY'
-          import os
-          from pathlib import Path
-          Path('Platforms/OnePlus/caihongPkg/caihong.dsc').write_text(
-              Path(os.environ['RUNNER_TEMP'], 'caihong-combo-dsc.orig').read_text())
-          for name in ('PadProbeResetDxe.c', 'DarwinBoot.c'):
-              Path({
-                  'PadProbeResetDxe.c': 'Platforms/OnePlus/caihongPkg/Drivers/PadProbeResetDxe/PadProbeResetDxe.c',
-                  'DarwinBoot.c': 'BoardDarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c',
-              }[name]).write_text(Path(os.environ['RUNNER_TEMP'], name + '.orig').read_text())
-          PY
           fi
 
           stage=BootShim
@@ -749,8 +701,6 @@ jobs:
               report['reset_probe_fd'] = audit_fd(out_dir / 'SILICIUM_UEFI-reset-probe.fd', True)
               report['images'].append(pack_and_verify(out_dir / 'SILICIUM_UEFI-reset-probe.fd', out_dir / 'boot-8gb-reset-probe-v4.img', 4))
               report['images'].append(pack_and_verify(out_dir / 'SILICIUM_UEFI-reset-probe.fd', out_dir / 'boot-8gb-reset-probe-v2.img', 2))
-              report['display_combo_fd'] = audit_fd(out_dir / 'SILICIUM_UEFI-display-combo.fd', True)
-              report['images'].append(pack_and_verify(out_dir / 'SILICIUM_UEFI-display-combo.fd', out_dir / 'boot-8gb-display-combo-v2.img', 2))
 
           (out_dir / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')
           summary = [
@@ -762,7 +712,6 @@ jobs:
               '  1. `fastboot boot boot-8gb-interactive-v4.img`',
               '  2. If ABL rejects v4 header immediately: `fastboot boot boot-8gb-interactive-v2.img`',
               '  3. If screen stays black: `fastboot boot boot-8gb-reset-probe-v2.img` (v2 header; checks whether UEFI reaches DXE and auto-resets)',
-              '  4. Combined display probe: `fastboot boot boot-8gb-display-combo-v2.img` (alpha pattern + handoff watchdog + 90s deadline; alpha pattern appears => GOP/DPU/panel alive, ~20s reset => Prepare called but GOP mode rejected, ~90s reset => handoff not reached)',
               '',
               '```json',
               json.dumps(report, indent=2),

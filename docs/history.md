@@ -56,20 +56,24 @@
 
 ## 第四阶段 · 8 GB Stage 1 真机试启（2026-12-24/25）
 
-固定输入与哈希见[交接文档](handoff-caihong-8gb-stage1.md)：产物 `caihong-8gb-stage1-bootimg`（run 50947541421），`SILICIUM_UEFI-interactive.fd` `f49282be…`，`SILICIUM_UEFI-reset-probe.fd` `f02cf5d3…`，`caihong.dtb` `0938ffec…`，`offline-shim.bin` `edf849b0…`。全程只用 `fastboot boot`，未写入 UFS、未切槽、未改 GPT，每次均返回 B 槽 Arch。
+历史记录列出以下产物与哈希前缀。原独立交接文件未收录，详见[对应运行](https://github.com/1126188417/caihong-macos-8gb/actions/runs/50947541421)。产物 `caihong-8gb-stage1-bootimg`（run 50947541421），`SILICIUM_UEFI-interactive.fd` `f49282be…`，`SILICIUM_UEFI-reset-probe.fd` `f02cf5d3…`，`caihong.dtb` `0938ffec…`，`offline-shim.bin` `edf849b0…`。全程只用 `fastboot boot`，未写入 UFS、未切槽、未改 GPT，每次均返回 B 槽 Arch。
 
 | 镜像 | 真机现象 | 结论 |
 | --- | --- | --- |
-| `boot-8gb-interactive-v2.img` | 一直黑屏，未见菜单或日志 | ABL 接受 v2 头并跳转，但显示输出链未出画面 |
-| `boot-8gb-reset-probe-v4.img` | 停在 OPPO 卡通 fastboot 屏，未自动重启 | 与 v4 头被 ABL 拒载一致；探针未执行，不能据此判定 SEC/MemoryMap 失败（终端回显未留档） |
-| `boot-8gb-reset-probe-v2.img` | 黑屏一会儿后自动重启回 Arch | `PadProbeResetDxe` 在 DXE 触发复位，确认 UEFI 已进入 DXE；问题收敛到显示输出层 |
+| `boot-8gb-interactive-v2.img` | 一直黑屏，未见菜单或日志 | 只确认未出画面，无法定位停止阶段 |
+| `boot-8gb-reset-probe-v4.img` | 停在 OPPO 卡通 fastboot 屏，未自动重启 | 终端回显未留档，不能确认 ABL 是否拒载、探针是否执行 |
+| `boot-8gb-reset-probe-v2.img` | 黑屏一会儿后自动重启回 Arch | 符合探针预期，也可能是其他复位来源。缺少 DXE 专属观测证据 |
 
-据此修正原交接文档第 5 节第 3 步：v4 头被拒时，探针也必须改用 v2 头，不能使用 `boot-8gb-reset-probe-v4.img`。同日工作流补齐 `boot-8gb-reset-probe-v2.img` 打包（run 51616247016），并修复 push 时 `BUILD_RESET_PROBE` 误判为 0 与 `source-overlay` 对带注释 `PadRam` 的断言；删除重复的 `caihong-8gb-stage1-bootimg (1).yml`。
+同日工作流补齐 `boot-8gb-reset-probe-v2.img` 打包（run 51616247016），并修复 push 时 `BUILD_RESET_PROBE` 误判为 0 与 `source-overlay` 对带注释 `PadRam` 的断言；删除重复的 `caihong-8gb-stage1-bootimg (1).yml`。
 
 仍缺证据：终端原始回显、DXE 阶段的串口/日志、首帧基址与像素格式、`SimpleFbDxe` 复用 ABL 帧缓冲的实际行为。V18 与 H3/H4 仍未在同一设备启动中串联，XNU 入口与桌面未验证。
 
+## 第五阶段 · 合并回归
+
+[合并测试](batch.md)把回退后的基线与显示、看门狗实验放在一轮对照。各组都有独立结果，不新增真机结论。
+
 ## 如何使用这段历史
 
-最接近真实启动的真机结果是 V18。最接近真实内核文件回读的是 H3。H4 属于固件构建与结构检查。三者使用的输入和执行环境不同，不能相加为一次端到端成功。历史工作流仍保留在原路径，部分当时的本地脚本、合成测试工程、二进制及原始日志未公开归档。
+V18 有隔离入口片段的返回标记。Stage 1 的现象无法单独证明执行到了哪个阶段。最接近真实内核文件回读的是 H3。H4 属于固件构建与结构检查。三者使用的输入和执行环境不同，不能相加为一次端到端成功。历史工作流仍保留在原路径，部分当时的本地脚本、合成测试工程、二进制及原始日志未公开归档。
 
 [回到首页](../README.md) · [构建索引](builds.md) · [接手指引](../RESUME.md)

@@ -1,0 +1,75 @@
+# 8 GB 合并测试
+
+[打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
+
+## 首次完整结果 · 北京时间 2026-12-25
+
+[运行 51626834558](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51626834558) 对应 [7f656c7](https://github.com/1126188417/caihong-macos-8gb/commit/7f656c7b0f4f17b63ddf1669a2e074be4fad0394)，用时 3 分 41 秒。共 20 行通过，包含准备步骤，0 失败，0 跳过。两项基线的 SHA-256 前缀与历史记录一致。唯一上传的产物为报告压缩包，2,326 字节。以下是从任务日志保留的摘要，固件哈希只显示前 12 个十六进制字符。
+
+<details>
+<summary>查看 20 项结果</summary>
+
+```text
+archive PASS H6 memory, display and storage arithmetic
+Unicorn PASS Shared Unicorn 2.1.4
+v14 PASS Synthetic ARM64 only
+v15 PASS Synthetic ARM64 only
+v16 PASS Synthetic ARM64 only
+v18 PASS Synthetic ARM64 only
+v21 PASS Synthetic ARM64 only
+syntax PASS Pinned workflow, Python and Bash parsed
+fetch PASS Source pins checked
+overlay PASS 8GB Stage 1 memory map
+bounded PASS 16,044 synthetic cases + negative controls
+tools PASS Shared BaseTools
+shim PASS BootShim assembled
+probe preflight PASS 5 probe profiles + 3 invalid combinations
+interactive PASS 4 MiB / 14 SEC / f49282be85cd
+reset PASS 4 MiB / 14 SEC / f02cf5d3ada5
+watch PASS 4 MiB / 14 SEC / d6d857326780
+display PASS 4 MiB / 14 SEC / cbd0116ae354
+keep PASS 4 MiB / 14 SEC / 93480528c60a
+alpha PASS 4 MiB / 14 SEC / e1aa0b3065bf
+```
+
+</details>
+
+[此前一轮](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51626395670)的校验基准由本地多一个尾部换行的副本生成，导致探针校验失败、五组跳过。已依据上游 Git 对象 `c88c04206cd4624ffb0ae87e5538c4ada5aa9643` 更正摘要，仍逐字节校验。原版 reset 与四组临时修改的探针分开处理。
+
+## 一次能回答哪些问题
+
+- 在同一 Ubuntu 24.04 任务中共用 LLVM、Unicorn、固定源码和 BaseTools。V14、V15、V16、V18、V21 分目录重跑合成 ARM64 入口、复制、返回和栈检查。模拟使用各自的历史样本，没有运行新固件。
+- 运行 [H6 归档复核](../tests/check_archive.py)，交叉核对显示、内存和存储算术。
+- 对 8 GB Stage 1 的加载器复查 16,044 个合成内存案例与反例。这里排除 PadRam06、07、12，和早期 H6 的统计口径分开。
+- 每组固件单独编译，在编译期检查实际宏定义。核对 4 MiB FD、SEC 内的 14 项描述符、关键 ARM64 模块、已知 UFSDxe GUID 缺席、复位模块是否按预期出现、BootShim 和不同配置的重复哈希。相同哈希会触发复核，哈希不同也不能证明功能生效。
+- 只上传 JSON。不会打包 Android 启动镜像、触碰设备、构建 XNU 或准备系统卷。这里的离线指不连接平板，GitHub 运行机需要联网取得编译依赖。
+
+## 如何读结果
+
+| 配置 | 相对上一行的变化 | 失败时优先看 |
+| --- | --- | --- |
+| interactive | 交互基线，无复位模块 | 公共工具、板级覆盖、加载器与内存描述符 |
+| reset | 加入原复位模块 | 模块和固件卷收录条件 |
+| watch | 同时启用硬件看门狗与交接协议，使用临时 RAM 版探针 | 协议可见范围、函数定义和依赖 |
+| display | 增加显示交接 | 显示相关符号与编译条件 |
+| keep | 增加固件显示保留选项 | 探针和加载器接收的宏 |
+| alpha | 增加面板图样代码 | 图样代码编译与链接 |
+
+这是六个有依赖关系的对照组。watch 同时改变了协议代码和两个开关，需要结合日志判断。各组从固定源码生成，输出目录分开。**编译成功不代表看门狗运行、显示点亮或 DXE 已进入。**
+
+- `FAIL` 看该行第一条错误，再展开对应日志组。基础项失败先解决一次。独立配置失败会继续收集其他结果。
+- `SKIP` 表示前置项未通过，不能算一次新的编译错误。任何 FAIL 或 SKIP 都会让整轮返回失败。运行机未完成安装或任务被取消时，报告可能不完整。
+- `PASS` 仅对应本行。只有新输入或新的可检验假设才需要重跑。下一步优先寻找能区分复位来源和显示问题的独立证据，勿用黑屏时长推断执行位置。
+
+## 为什么保留旧工作流
+
+[失败样本](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51622542667)暴露看门狗和显示组合缺少声明。[回退后成功](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51623081461)只验证了原来的两个基线。新入口独立于老打包流程，历史记录与原文件保持不变。
+
+- [sources.py](../tools/batch/sources.py) 固定六份工作流的文件摘要，只提取指定步骤。先核对差异，再更新摘要。禁止整段执行原打包任务。
+- [profiles.py](../tools/batch/profiles.py) 集中定义开关和约束。历史错误组合及另外两个反例应被拒绝。仅在临时源码中将看门狗协议从嵌套的存储条件中分离，排除存储日志调用，保持 UFS 选项关闭。没有修改上游仓库。
+- [run.py](../tools/batch/run.py) 管理前置关系、编译、审计与报告。修改实验代码先在 `ci/caihong-batch` 分支提交，将多个待验证改动集中推送一次。该分支仅当新工作流或 `tools/batch/` 变化时触发。主分支手动触发。
+- 有 Python 3.11+、PyYAML、Bash、cpp 和固定版原始探针文件时，可从仓库根目录运行 `python3 -B tools/batch/run.py --check /path/to/PadProbeResetDxe.c`，只核对脚本与预处理条件，不编译固件。
+
+交给下一位协作者时，提供运行链接、提交、首个失败项、其他独立失败项和一项能改变判断的后续测试。无需粘贴全部编译日志。
+
+[首页](../README.md) · [真机记录](history.md) · [接手指引](../RESUME.md)

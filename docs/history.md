@@ -54,6 +54,20 @@
 | H5 | 运行中的 Arch 提供面板、双 DSI、行距、CMA、UFS 等证据，并比较两版上游 | 原厂设备树实选、首次显示及跨阶段内存归属 |
 | H6 | 离线工具报告 37 项单元及集成测试通过，保存[原始数值结果](evidence/h6-results.json) | 当时的完整测试工程未随报告提供。本仓库另写了三组独立算术复核，覆盖范围见[使用说明](evidence/README.md) |
 
+## 第四阶段 · 8 GB Stage 1 真机试启（2026-12-24/25）
+
+固定输入与哈希见[交接文档](handoff-caihong-8gb-stage1.md)：产物 `caihong-8gb-stage1-bootimg`（run 50947541421），`SILICIUM_UEFI-interactive.fd` `f49282be…`，`SILICIUM_UEFI-reset-probe.fd` `f02cf5d3…`，`caihong.dtb` `0938ffec…`，`offline-shim.bin` `edf849b0…`。全程只用 `fastboot boot`，未写入 UFS、未切槽、未改 GPT，每次均返回 B 槽 Arch。
+
+| 镜像 | 真机现象 | 结论 |
+| --- | --- | --- |
+| `boot-8gb-interactive-v2.img` | 一直黑屏，未见菜单或日志 | ABL 接受 v2 头并跳转，但显示输出链未出画面 |
+| `boot-8gb-reset-probe-v4.img` | 停在 OPPO 卡通 fastboot 屏，未自动重启 | 与 v4 头被 ABL 拒载一致；探针未执行，不能据此判定 SEC/MemoryMap 失败（终端回显未留档） |
+| `boot-8gb-reset-probe-v2.img` | 黑屏一会儿后自动重启回 Arch | `PadProbeResetDxe` 在 DXE 触发复位，确认 UEFI 已进入 DXE；问题收敛到显示输出层 |
+
+据此修正原交接文档第 5 节第 3 步：v4 头被拒时，探针也必须改用 v2 头，不能使用 `boot-8gb-reset-probe-v4.img`。同日工作流补齐 `boot-8gb-reset-probe-v2.img` 打包（run 51616247016），并修复 push 时 `BUILD_RESET_PROBE` 误判为 0 与 `source-overlay` 对带注释 `PadRam` 的断言；删除重复的 `caihong-8gb-stage1-bootimg (1).yml`。
+
+仍缺证据：终端原始回显、DXE 阶段的串口/日志、首帧基址与像素格式、`SimpleFbDxe` 复用 ABL 帧缓冲的实际行为。V18 与 H3/H4 仍未在同一设备启动中串联，XNU 入口与桌面未验证。
+
 ## 如何使用这段历史
 
 最接近真实启动的真机结果是 V18。最接近真实内核文件回读的是 H3。H4 属于固件构建与结构检查。三者使用的输入和执行环境不同，不能相加为一次端到端成功。历史工作流仍保留在原路径，部分当时的本地脚本、合成测试工程、二进制及原始日志未公开归档。

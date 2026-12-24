@@ -520,7 +520,7 @@ jobs:
           p.write_text(src)
           sources = [
               Path('Platforms/OnePlus/caihongPkg/Drivers/PadProbeResetDxe/PadProbeResetDxe.c'),
-              Path('DarwinBootPkg/Driver/DarwinBoot.c'),
+              Path('BoardDarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c'),
           ]
           for src_path in sources:
               text = src_path.read_text()
@@ -548,7 +548,7 @@ jobs:
           for name in ('PadProbeResetDxe.c', 'DarwinBoot.c'):
               Path({
                   'PadProbeResetDxe.c': 'Platforms/OnePlus/caihongPkg/Drivers/PadProbeResetDxe/PadProbeResetDxe.c',
-                  'DarwinBoot.c': 'DarwinBootPkg/Driver/DarwinBoot.c',
+                  'DarwinBoot.c': 'BoardDarwinBoot/DarwinBootPkg/Driver/DarwinBoot.c',
               }[name]).write_text(Path(os.environ['RUNNER_TEMP'], name + '.orig').read_text())
           PY
           fi

@@ -700,6 +700,7 @@ jobs:
           if has_probe:
               report['reset_probe_fd'] = audit_fd(out_dir / 'SILICIUM_UEFI-reset-probe.fd', True)
               report['images'].append(pack_and_verify(out_dir / 'SILICIUM_UEFI-reset-probe.fd', out_dir / 'boot-8gb-reset-probe-v4.img', 4))
+              report['images'].append(pack_and_verify(out_dir / 'SILICIUM_UEFI-reset-probe.fd', out_dir / 'boot-8gb-reset-probe-v2.img', 2))
 
           (out_dir / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')
           summary = [
@@ -710,7 +711,7 @@ jobs:
               '- **Test order (RAM-only, never `fastboot flash`)**:',
               '  1. `fastboot boot boot-8gb-interactive-v4.img`',
               '  2. If ABL rejects v4 header immediately: `fastboot boot boot-8gb-interactive-v2.img`',
-              '  3. If screen stays black: `fastboot boot boot-8gb-reset-probe-v4.img` (checks whether UEFI reaches DXE and auto-resets)',
+              '  3. If screen stays black: `fastboot boot boot-8gb-reset-probe-v2.img` (v2 header; checks whether UEFI reaches DXE and auto-resets)',
               '',
               '```json',
               json.dumps(report, indent=2),

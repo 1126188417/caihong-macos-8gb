@@ -513,8 +513,9 @@ jobs:
               -D PAD_RAMDISK_ONLY=1 -D PAD_PROBE_RESET=1 -D PAD_UFS_BOOT=0 \
               -D PAD_PROBE_HANDOFF_WATCHDOG=1 -D PAD_DISPLAY_HANDOFF=1 \
               -D PAD_PANEL_ALPHA_PATTERN=1 -D PAD_KEEP_FIRMWARE_DISPLAY=1 \
+              -D PAD_PROBE_OUTPUT=Build/caihongComboPkg \
               >"$log" 2>&1 || { grep -iE 'error|fatal|failed' "$log" | head -25 || true; tail -50 "$log"; exit 1; }
-            cp Build/caihongProbePkg/RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd "$out_dir/SILICIUM_UEFI-display-combo.fd"
+            cp Build/caihongComboPkg/RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd "$out_dir/SILICIUM_UEFI-display-combo.fd"
           fi
 
           stage=BootShim

@@ -32,7 +32,7 @@ jobs:
         shell: bash
         env:
           DTB_SOURCE_URL: ${{ inputs.dtb_source_url || 'https://github.com/1126188417/caihong-linux-rootfs/releases/download/v2026.12/caihong-boot-userdata-7.3.0-g65fe223c56b8.img' }}
-          BUILD_RESET_PROBE: ${{ inputs.build_reset_probe == false && '0' || '1' }}
+          BUILD_RESET_PROBE: ${{ github.event_name == 'push' && '1' || (inputs.build_reset_probe == false && '0' || '1') }}
           MENU_TIMEOUT_SEC: ${{ inputs.menu_timeout_sec || '60' }}
         run: |
           set -euo pipefail

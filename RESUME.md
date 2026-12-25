@@ -6,7 +6,7 @@
 
 ## 第一次接手
 
-固件编译先查[合并测试](docs/batch.md)和对应提交的 Summary。Stage 1 有黑屏和重启记录，尚无单独证明 DXE 进度的标记。
+固件编译先查[合并测试](docs/batch.md)和对应提交的 Summary。先读[两个重启来源与首帧参数](docs/dxe.md)。Stage 1 有黑屏和重启记录，尚无单独证明 DXE 进度的标记。不要仅按重启时长推断启动位置。
 
 1. 读[时间线](docs/history.md)和[构建表](docs/builds.md)。V18 是最后确认的入口真机实验，H3 是主机读取真实候选，H4 是固件结构审计。它们没有在同一设备启动中串联。
 2. 从仓库根目录执行 `python3 -I -B tests/check_archive.py`，核对 [H6 复算口径](docs/evidence/README.md)。若失败，先查输入与提交，不改历史期望值来换取通过。

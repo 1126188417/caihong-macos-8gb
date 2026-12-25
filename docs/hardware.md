@@ -29,6 +29,8 @@
 
 首尾跨度 6144 MiB，候选内部两段空洞为 9 和 161 MiB。Arch 与候选相差 68 MiB，不能直接增加到分配表。V12 在 Arch 观察到临时 initrd 区间 `[0xB6FFF000, 0xB7FFF000)`。这些值均不能替代目标 UEFI 在交接前后的内存表。
 
+[Stage 1 核对方法](dxe.md)另行删除了 07。上表“候选”沿用 H6 定义，切勿当作最新 FD 的实际内存表。
+
 ## 屏幕、时钟与 SMMU
 
 H5 的驱动绑定和启动参数指向 [CSOT NT36532](https://github.com/Osilvfe/linux/blob/65fe223c56b8/drivers/gpu/drm/panel/panel-novatek-nt36532.c)，双 DSI，每路 1500 × 2120，DSC 切片 750 × 20，复位 GPIO 133，DPU 10.0，KTZ8866 背光。Arch 桌面 3000 × 2120 @ 120 Hz。配置名中的 144 Hz 不是当时刷新率。未实读模组身份。

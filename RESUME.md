@@ -2,6 +2,8 @@
 
 目标是让下一位开发者直接从公开证据出发。不需要旧聊天、特定 AI 服务、维护者私有工作区或平板，就可以复核现有结果。重建完整系统则仍缺输入。
 
+**本轮新增（path 2）**：8 GB 内存 / 256 GB 存储各有公开先例（UniXNU-sheng 8 GB SKU、yzddmr6 256 GB 参数化）。backport 路线、最小改动集与真机待办见 [docs/backport-8gb-256gb.md](docs/backport-8gb-256gb.md)。
+
 **归档前仓库基线** [747eb242](https://github.com/1126188417/caihong-macos-8gb/commit/747eb242309a0779edeef9b9001654d445e8fb46)。板级基线 `d6e55af`，系统 `26C5035r`。`d573282` / `26C62` 仅供比较。
 
 ## 第一次接手

@@ -4,6 +4,8 @@
 
 **本轮新增（path 2）**：8 GB 内存 / 256 GB 存储各有公开先例（UniXNU-sheng 8 GB SKU、yzddmr6 256 GB 参数化）。backport 路线、最小改动集与真机待办见 [docs/backport-8gb-256gb.md](docs/backport-8gb-256gb.md)。
 
+**2026-12-25 追加**：本机实测把最小改动集定死（`owned_memory_size=6 GiB`、两处末块常量、压缩池量级），并确认窗口外内存消费机制在 caihong 上已实现。完整结论与"是否继续"的成本/决策见 [docs/status-2026-12-25.md](docs/status-2026-12-25.md)。
+
 **归档前仓库基线** [747eb242](https://github.com/1126188417/caihong-macos-8gb/commit/747eb242309a0779edeef9b9001654d445e8fb46)。板级基线 `d6e55af`，系统 `26C5035r`。`d573282` / `26C62` 仅供比较。
 
 ## 第一次接手

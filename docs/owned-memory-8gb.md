@@ -49,9 +49,15 @@ Base ≈ `0x880000000`（loader 按 kernel 链接地址取整）。`head = 6 GiB
 ## 仍需确认（本次不定死）
 
 - `owned_memory_outside_reserved`：caihong 是否有"固件标为自由、但固定地址被板级驱动占用"的区间，需真机 UEFI 内存表核对（候选：显示区 `0xd5100000` 43 MiB，见 [hardware.md](hardware.md)）。
-- 低 RAM 1.4 GiB 是否真被 kernel 的 `darwinboot-memory-outside` 消费：取决于 caihong 的 XNU 补丁是否带该支持。若不带，6 GiB 窗口即 XNU 全部内存、低 RAM 闲置——这是 RESUME.md"8 GB 内存与显示"项剩余的部分。
 - `vm_compression_limit` 精确值：163840（2.5 GiB）为 sheng 8 GB 参考量级，最终按本机 VM 压力模型定。
 - 直连 UFS 路径的"14 GiB 高地址跨度"约束（[hardware.md](hardware.md)）与本窗口无关，但仍是该构建路径的独立障碍。
+
+## 后续更正（见 [xnu-outside-memory.md](xnu-outside-memory.md)）
+
+读 XNU 补丁后更正两处：
+
+1. **低 RAM 消费已确认，不是 open 项。** caihong 的 XNU 补丁（`patches/xnu/opd2404-outside-ram-virtual-range.patch` + `opd2404-main-ram-aperture.patch` + `firmware/patches/darwinboot-opd2404-ram-aperture.patch`）已实现"窗口外低 bank 交给 XNU 采纳"的机制，并在 16 GB 机上真机验证：`XNU adopts all 32490 eligible low pages with zero refusals`、`532316160 bytes from lower banks`。8 GB 机的 1.4 GiB 低 RAM 会走同一机制，无需从 sheng 移植。
+2. **`owned_memory_excluded_ranges` 在直连 UFS 构建路径里本就有**（`scripts/build_pad_storage_payload.py:1059` 会 `update(owned_memory_excluded_ranges=64, owned_memory_outside_ranges=64)`），只有静态 board.toml 里没写。所以"缺 excluded 表"仅指 board.toml 默认值，工作构建已带。
 
 ## 安全边界
 

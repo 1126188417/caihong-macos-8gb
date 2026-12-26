@@ -18,6 +18,7 @@
 | [Stage 1 真机记录](docs/history.md) | v2 复位探针黑屏后自动重启回 Arch，v2 交互版持续黑屏，v4 停留在 fastboot 画面 | 缺少能唯一指向 DXE 的日志。复位来源、v4 停留原因、首帧和 XNU 交接均待证 |
 | [8 GB 合并测试](docs/batch.md) | [首次全通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51626834558)用时 3 分 41 秒，20 项通过，含 5 组模拟和 6 组 UEFI 编译 | 编译成功不能证明真机执行、显示正常或系统可安装 |
 | [启动进度与显示检查](docs/dxe.md) | [第二轮 23 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51689948067)，6 份固件逐项核对 50 项 DDR 范围，5 份探针都排在 SimpleFb 前 | 实际调度、冷复位来源和面板扫描参数待证 |
+| [6 GiB 联合验证](docs/combined-8gb.md) | [第三轮 29 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51876853448)，两版配置生成的候选 ADT 均通过主机加载器测试。原版直连存储按预期被拒绝 | 8 GB 真机 XNU 交接、窗口外内存采纳量、实际显示和可用存储布局 |
 
 ## 一次检查多个组合
 

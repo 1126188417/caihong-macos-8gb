@@ -2,6 +2,10 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 上游比较与生成的设备树
+
+[联合验证](combined-8gb.md)在原有 23 项上增加两项固定输入准备、上游差异、直连存储拒绝、双帧检查和实际生成的 ADT 与主机加载器联测。UFS rejection 通过表示测试正确识别了不兼容。六份 UEFI 继续沿用原固定版本。
+
 ## 启动进度与显示检查
 
 新增三项分别检查归档与 8 GB 覆盖表、主机模拟回调、旧菜单的默认重启路径。每组固件另核对 50 项 DDR 范围和 DXE APRIORI 清单，原有 14 项关键描述符仍检查。详见[结果与证据边界](dxe.md)。

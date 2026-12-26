@@ -18,6 +18,7 @@ import early
 import menu_probe
 import evidence
 import menu_guard
+import round14
 import round7
 import round8
 import round9
@@ -280,6 +281,7 @@ def batch(root):
         if digest in builds:
             raise ValueError("duplicate firmware across distinct profiles")
         builds.add(digest)
+        (out/("review-"+name+".fd")).write_bytes(fd.read_bytes())
         order = ">".join(audit["apriori"])
         return f"50 DDR / {order} / {digest[:12]}", dict(flags=manifest, audit=audit)
 
@@ -312,6 +314,14 @@ def batch(root):
              "Mu FV candidate", "FV to LoadImage", *ten)
     run_step("protocol inventory", lambda: evidence.inventory(results,all_names),
              "USB dependencies", *all_names)
+
+    parallel([
+        ("FD bridge",lambda: round14.model(root,out,execute,results,ten),
+         "entry sources","shim guard","boot components",*ten),
+        ("exit records",lambda: round14.observe(out),"stage records"),
+        ("H3 capacity",lambda: round14.layout(results,ten),"handoff limits",*ten),
+    ])
+    run_step("trial decision",lambda: round14.decision(results))
 
 
 if __name__ == "__main__":

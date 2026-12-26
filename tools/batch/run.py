@@ -177,6 +177,21 @@ def batch(root):
     run_step("GOP mock", lambda: early.check_mark(root,execute))
     run_step("menu path", lambda: early.reach(ws), "bounded")
 
+    def shim_diff():
+        folder = ROOT / "tools/batch"
+        def assemble(name):
+            obj = out / (name+".o")
+            raw = out / (name+".bin")
+            execute(["clang-18","--target=aarch64-none-elf","-c",str(folder/(name+".s")),"-o",str(obj)])
+            execute(["llvm-objcopy-18","-O","binary","-j",".text",str(obj),str(raw)])
+            return str(raw)
+        report = json.loads(execute([str(root/"env/bin/python"),"-I","-B",str(folder/"shim_diff.py"),
+            str(out/"offline-shim.bin"), assemble("shim_guard"), str(root/"stage.dtb"),
+            assemble("shim_partial")], capture=True, timeout=120))
+        ok = list(report["cases"].values()).count(8)
+        assert report["control_bytes_before_hook"] == 32848
+        return f"Original stopped before store 2054 / {ok} copies / {len(report['cases'])-ok} zero-write refusals",report
+
     def powershell():
         probe = ROOT/'tools/batch/windows/Caihong-ReadOnly.ps1'
         result = execute(['pwsh','-NoLogo','-NoProfile','-NonInteractive','-File',str(probe),
@@ -189,6 +204,7 @@ def batch(root):
         ("Mu FV candidate",lambda: mu_route.build(root,out/'mu-candidate',execute,True),"fetch"),
         ("stage records",lambda: trace_test.check(out,execute)),
         ("Windows parser",powershell),
+        ("shim guard", shim_diff,"Unicorn","historical DTB","shim"),
         ("v2 lifetimes",lambda: lifetime_tests.check(root,out),"historical DTB","shim"),
         ("initrd consumers",lambda: initrd_replay.check(root,out,execute),"historical DTB","fetch"),
         ("RAM review",lambda: ram_review.check(root,results),"historical DTB","UFS rejection"),

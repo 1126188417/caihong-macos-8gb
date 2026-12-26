@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import boot_tests
+from evidence import guid
 import fv_checks as fv
 from diagnostics import PKG
 from early import HERE
@@ -80,6 +81,15 @@ def sources(root):
             assert 'gEfiVariableArchProtocolGuid AND gEfiVariableWriteArchProtocolGuid' in src
         if role in ('bds','variables'):
             assert re.search(r'\[Depex\]\s+TRUE\s',src)
+    for role, path in [('pcd','PCD/Dxe/Pcd.inf'), ('hii','HiiDatabaseDxe/HiiDatabaseDxe.inf')]:
+        assert re.search(r'FILE_GUID\s*=\s*([\w-]+)',(base/path).read_text())[1].lower() == fv.PROVIDERS[role]
+    dec = (core/'MdePkg/MdePkg.dec').read_text()
+    module = (core/'MdeModulePkg/MdeModulePkg.dec').read_text()
+    assert {guid(dec,'gEfi'+name+'ArchProtocolGuid'): name for name in fv.ARCH.values()} == fv.ARCH
+    assert guid(dec,'gEfiPcdProtocolGuid') == fv.PCD
+    expected = {guid(dec,'gEfiHii'+name+'ProtocolGuid') for name in ('String','Database','ConfigRouting')}
+    assert expected | {fv.PCD, guid(module,'gEdkiiVariablePolicyProtocolGuid')} == fv.BDS_DEPS
+    assert 'gEfiPcdProtocolGuid' in (core/'MdePkg/Library/DxePcdLib/DxePcdLib.inf').read_text().split('[Depex')[1]
     app = fv.BOOT_FILES['application']
     assert f'PcdUniXNUApplicationFile|{{ GUID("{app.upper()}") }}' in (pkg/'UniXNUPkg.dec').read_text()
     var = (base/'Variable/RuntimeDxe/VariableDxe.c').read_text()
@@ -134,7 +144,10 @@ def inventory(results, names):
         fv.validate_boot(audit['boot'],audit['menu_pe'])
         assert not audit['usb']['export_driver'] and not audit['usb']['guid_files']
         rows[name] = audit['boot']
+        providers = audit['providers']
+        assert (providers['pcd']['index'] < rows[name]['variables']['index']
+                < providers['hii']['index'] < rows[name]['bds']['index']), name
     for role in ('variables','bds','registrar'):
         assert len({row[role]['pe'] for row in rows.values()}) == 1, role
-    return '10 inner FVs / registrar requires both variable protocols / application is not a driver', dict(
+    return '10 inner FVs / registrar requires PCD + both variable protocols / application is not a driver', dict(
         profiles=len(rows), dispatch_observed=False, menu_reached='UNKNOWN')

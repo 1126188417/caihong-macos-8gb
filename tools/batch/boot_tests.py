@@ -28,11 +28,18 @@ def fv_cases():
                        index={'variables': 4, 'bds': 6}.get(name),
                        depex=[] if name == 'application' else [['TRUE']], pe=name)
             for name in fv.BOOT_FILES}
-    rows['registrar'].update(depex=[['Variable','VariableWrite','AND']], app_ref=True)
+    rows['registrar'].update(depex=[['Variable','VariableWrite',fv.PCD,'AND','AND']], app_ref=True)
+    rows['variables']['depex'] = [[fv.PCD]]
+    rows['bds']['depex'] = [sorted(fv.BDS_DEPS)+['AND']*4]
     fv.validate_boot(rows, 'application')
     for key, field, value in [('application','kind',7), ('application','pe','wrong'),
                               ('registrar','app_ref',False), ('registrar','index',2),
-                              ('registrar','depex',[['Variable']]), ('variables','index',7),
+                              ('registrar','depex',[['Variable']]),
+                              ('registrar','depex',[['Variable','VariableWrite','AND']]),
+                              ('registrar','depex',[['Variable','VariableWrite',fv.PCD,'AND','OR']]),
+                              ('registrar','depex',[['Variable',fv.PCD,'AND']]),
+                              ('variables','depex',[['TRUE']]), ('bds','depex',[]),
+                              ('bds','depex',[[fv.PCD]]), ('variables','index',7),
                               ('bds','index',None), ('bds','depex',[['TRUE'],['TRUE']])]:
         bad = copy.deepcopy(rows)
         bad[key][field] = value

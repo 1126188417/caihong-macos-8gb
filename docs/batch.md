@@ -2,6 +2,10 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 第十六轮 · XNU 驱动回读
+
+[第十六轮报告](round16-results.md) 区分两项作业。普通 Linux 批次含 R16 reader control 和 USB snapshot，不编译 XNU。需要重新构建并验证真实卷时，选择[独立 macOS 工作流](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-r16.yml)，核对 xnu 步骤和 R16 PASS 输出。报告作业单独成功不能代表 xnu 成功。两者均不导出镜像。
+
 ## 第十五轮 · 压缩块读取
 
 [第十五轮报告](round15-results.md) 对应 packed reader、H3 rebuild inputs、packed lifetimes 和 early log inputs。合成卷只在运行器临时目录和主机内存中使用。未构建 XNU。

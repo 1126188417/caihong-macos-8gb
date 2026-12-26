@@ -31,6 +31,7 @@
 | [第十三轮 · 入口、回执和副本](docs/round13-results.md) | [67 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51973872427)。22 个入口场景、7 个 V18 回放、6 个 PowerShell 副本场景 | 未证明实机内存归属、硬挂日志、Windows 私人副本及故障恢复 |
 | [第十四轮 · 固件复制与 H3 容量](docs/round14-results.md) | [71 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51974945615)。10 份新 FD 在模拟器内复制，141 个主机退出位置复核 | **NO-GO**。旧 16 MiB 路径装不下 H3 压缩卷。未执行固件和内核，未验证黑屏日志和恢复 |
 | [第十五轮 · 压缩卷与早期日志](docs/round15-results.md) | [75 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51977165980)。主机驱动回读 256 个合成块，检查三组布局和日志插件 | 三种固定末端模型都覆盖模拟树。未用新 XNU 卷验证，黑屏日志仍缺独立接收路径 |
+| [第十六轮 · 当次 XNU 驱动回读](docs/round16-results.md) | [macOS 实卷通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51981491713) · [Linux 77 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51980250087)。新内核经过压缩、驱动回读和重新提取，摘要一致 | 主机验证，未在平板执行。旧布局冲突、加载时段、故障日志和恢复仍待验证 |
 
 ## 一次检查多个组合
 

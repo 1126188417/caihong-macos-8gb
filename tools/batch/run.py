@@ -18,6 +18,7 @@ import early
 import menu_probe
 import evidence
 import menu_guard
+import round16
 import round15
 import round14
 import round7
@@ -319,6 +320,8 @@ def batch(root):
              "USB dependencies", *all_names)
 
     parallel([
+        ("R16 reader control",lambda: round16.cross_check(root,out,execute),"packed reader"),
+        ("USB snapshot",lambda: round16.signals(root),"USB dependencies"),
         ("FD bridge",lambda: round14.model(root,out,execute,results,ten),
          "entry sources","shim guard","boot components",*ten),
         ("exit records",lambda: round14.observe(out),"stage records"),

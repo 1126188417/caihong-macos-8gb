@@ -2,6 +2,11 @@
 static void start(void){
   memset(vars,0,sizeof vars);
   attempts=loads=enumerations=0;
+#ifdef MU_FV
+  section_reads=file_reads=no_section=no_file=0;
+  volumes[0].ReadSection=volumes[1].ReadSection=read_section;
+  bs.LocateDevicePath=locate_path;
+#endif
   fail_write=-1; writes=order_writes=reads=0;
   volumes[0].present=volumes[1].present=1;
   volumes[0].path=volumes[1].path=1;
@@ -46,8 +51,14 @@ int main(int argc,char **argv){
 
   start();volumes[0].path=0;
   assert(volumes[1].present && volumes[1].path);
+#ifdef PATH_FIX
+  assert(register_app()==EFI_SUCCESS && enumerations==1 && volumes[1].queries==1);
+  assert(vars[0].bytes[6+sizeof(L"UniXNU")+4]==2);
+  select_boot(1,1,1);puts("skip-pathless");
+#else
   assert(register_app()==EFI_NOT_FOUND && !enumerations && !volumes[1].queries);
   assert(!writes && !order_writes);select_boot(0,0,0);puts("first-hit-no-path");
+#endif
 
   start();fail_write=0;
   assert(register_app()==EFI_WRITE_PROTECTED && !vars[0].n && !order_writes);
@@ -89,4 +100,7 @@ int main(int argc,char **argv){
   WriteUnaligned16((UINT16*)(image+off+92),EFI_IMAGE_SUBSYSTEM_EFI_BOOT_SERVICE_DRIVER);
   select_boot(1,1,0);puts("reject-driver");
   WriteUnaligned16((UINT16*)(image+off+92),EFI_IMAGE_SUBSYSTEM_EFI_APPLICATION);
+#ifdef MU_FV
+#include "fv_cases.inc"
+#endif
 }

@@ -19,8 +19,9 @@
 #define ASSERT(x) assert(x)
 #define EFI_TIMER_PERIOD_SECONDS(x) ((x)*10000000ULL)
 #define PcdGet16(p) 3
-#define PcdGetBool(p) 0
-#define BdsReadKeys() ((void)0)
+enum {PcdConInConnectOnDemand,PcdSupportInfiniteBootRetries};
+static int lazy=1,stop_stall,stop_input,read_count;
+#define PcdGetBool(p) ((p)==PcdConInConnectOnDemand && lazy)
 #define PlatformBootManagerProcessBootCompletion(p) ((void)0)
 #define CopyMem memcpy
 #define AllocateZeroPool(n) calloc(1,n)
@@ -54,7 +55,19 @@ static int wait_event(UINTN n,EFI_EVENT *p,UINTN *i){
   ++waits; *i=hot?0:1; return 0;
 }
 static int close_event(EFI_EVENT e){assert(e==&timer);armed=0;closes++;return 0;}
-static int stall(UINTN us){assert(us==1000000);stalls++;return 0;}
+static int stall(UINTN us){
+  assert(us==1000000);stalls++;
+  if(stop_stall){assert(!read_count && stalls==1 && callbacks==1);_Exit(88);}
+  return 0;
+}
+typedef int EFI_INPUT_KEY;
+static int read_one(void *self,EFI_INPUT_KEY *key){
+  assert(!lazy);read_count++;
+  if(stop_input){assert(!stalls && !waits && callbacks==1);_Exit(89);}
+  return 1;
+}
+static struct input {__typeof__(&read_one) ReadKeyStroke;} con={read_one};
+static struct {struct input *ConIn;} st={&con},*gST=&st;
 static struct {
   __typeof__(&create) CreateEvent;
   __typeof__(&arm) SetTimer;
@@ -69,13 +82,18 @@ static void EfiBootManagerBoot(EFI_BOOT_MANAGER_LOAD_OPTION *p){
 }
 #include "bds.inc"
 int main(int argc,char **argv){
-  if(argc==2){fail_arm=1; BdsWait(&hot); return 1;}
+  if(argc==2){
+    if(!strcmp(argv[1],"stall-stop")){stop_stall=1;BdsWait(NULL);}
+    else if(!strcmp(argv[1],"input-stop")){lazy=0;stop_input=1;BdsWait(&hot);}
+    else if(!strcmp(argv[1],"arm-fail")){lazy=0;fail_arm=1;BdsWait(&hot);}
+    return 1;
+  }
   BdsWait(NULL);
   assert(stalls==3 && callbacks==4 && !waits && !closes);
-  callbacks=0; BdsWait(&hot);
+  assert(!read_count);lazy=0;callbacks=0; BdsWait(&hot);
   assert(stalls==3 && callbacks==4 && waits==3 && closes==3);
   hot=1;callbacks=0;BdsWait(&hot);
-  assert(callbacks==1 && waits==4 && closes==4 && !armed);
+  assert(callbacks==1 && waits==4 && closes==4 && !armed && read_count==4);
   // Real serializer, synthetic path (opaque node + end), no LoadImage.
   EFI_DEVICE_PATH_PROTOCOL path={{1,1,4,0,0x7f,0xff,4,0}};
   UINTN n; UINT8 *raw=BuildLoadOption(&path,&n);

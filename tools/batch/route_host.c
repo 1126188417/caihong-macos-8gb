@@ -83,21 +83,44 @@ _Static_assert(sizeof(Route)==44 && sizeof(L"A")==4,"host ABI");
 #define DevicePathType(p) ((p)->type)
 #define BBS_DEVICE_PATH 5
 #define GetDevicePathSize(p) sizeof(Route)
+#ifdef MU_FV
+#define DuplicateDevicePath(p) AllocateCopyPool(DevicePathNodeLength((const EFI_DEVICE_PATH_PROTOCOL*)(p))+24,p)
+static int section_reads,file_reads,no_section,no_file;
+#else
 #define DuplicateDevicePath(p) AllocateCopyPool(sizeof(Route),p)
+#endif
 typedef struct {EFI_HANDLE DeviceHandle;} EFI_LOADED_IMAGE_PROTOCOL;
 typedef struct volume EFI_FIRMWARE_VOLUME2_PROTOCOL;
 struct volume {
   int (*ReadFile)(struct volume*,const EFI_GUID*,void*,UINTN*,int*,int*,UINT32*);
+#ifdef MU_FV
+  int (*ReadSection)(struct volume*,const EFI_GUID*,int,UINTN,void**,UINTN*,UINT32*);
+#endif
   int present,path,queries;
   Route route;
 };
 static unsigned enumerations,attempts,loads;
 static int return_first;
 static int query(struct volume *v,const EFI_GUID *id,void *buf,UINTN *n,int *type,int *flags,UINT32 *auth){
+#ifdef MU_FV
+  if(buf){
+    file_reads++;
+    if(no_file || !v->present || memcmp(id,&target,16))return EFI_NOT_FOUND;
+    *(void**)buf=AllocateCopyPool(image_size,image);*n=image_size;*auth=0;*type=9;*flags=0;
+    return EFI_SUCCESS;
+  }
+#endif
   assert(!buf && !memcmp(id,&target,sizeof target));v->queries++;
   *n=image_size;*type=9;*flags=0;*auth=0;
   return v->present?EFI_SUCCESS:EFI_NOT_FOUND;
 }
+#ifdef MU_FV
+static int read_section(struct volume *v,const EFI_GUID *id,int type,UINTN idx,void **buf,UINTN *n,UINT32 *auth){
+  section_reads++;assert(type==16 && !idx && !*buf);
+  if(no_section || !v->present || memcmp(id,&target,16))return EFI_NOT_FOUND;
+  *buf=AllocateCopyPool(image_size,image);*n=image_size;*auth=0;return EFI_SUCCESS;
+}
+#endif
 static struct volume volumes[2]={{.ReadFile=query},{.ReadFile=query}};
 static EFI_LOADED_IMAGE_PROTOCOL loaded={&volumes[0]};
 static int handle(EFI_HANDLE h,EFI_GUID *g,void **p){
@@ -117,6 +140,7 @@ static void EfiInitializeFwVolDevicepathNode(MEDIA_FW_VOL_FILEPATH_DEVICE_PATH *
   *node=(MEDIA_FW_VOL_FILEPATH_DEVICE_PATH){{4,6,20,0},*id};
 }
 static EFI_DEVICE_PATH_PROTOCOL *AppendDevicePathNode(EFI_DEVICE_PATH_PROTOCOL *v,EFI_DEVICE_PATH_PROTOCOL *f){
+  if(!v)return NULL;
   Route route={.end={127,255,4,0}};
   memcpy(&route.volume,v,20);memcpy(&route.file,f,20);return DuplicateDevicePath(&route);
 }
@@ -177,6 +201,7 @@ typedef struct {
 #define BmGetRamDiskDevicePath(p) NULL
 #define BmDestroyRamDisk(p) abort()
 #define EfiBootManagerConnectDevicePath(p,x) ((void)0)
+#ifndef MU_FV
 static EFI_DEVICE_PATH_PROTOCOL *BmGetNextLoadOptionDevicePath(EFI_DEVICE_PATH_PROTOCOL *p,EFI_DEVICE_PATH_PROTOCOL *prev){
   return prev?NULL:DuplicateDevicePath(p);
 }
@@ -191,6 +216,7 @@ static void *GetFileBufferByFilePath(int boot,EFI_DEVICE_PATH_PROTOCOL *p,UINTN 
   }
   return NULL;
 }
+#endif
 static int load(int policy,EFI_HANDLE parent,EFI_DEVICE_PATH_PROTOCOL *path,void *buffer,UINTN n,EFI_HANDLE *out){
   assert(policy && parent==gImageHandle && path && !*out);
   assert(n==image_size && !memcmp(buffer,image,n));
@@ -205,7 +231,13 @@ static struct {
   __typeof__(&handle) HandleProtocol;
   __typeof__(&enumerate) LocateHandleBuffer;
   __typeof__(&load) LoadImage;
-} bs={handle,enumerate,load},*gBS=&bs;
+#ifdef MU_FV
+  int (*LocateDevicePath)(EFI_GUID*,EFI_DEVICE_PATH_PROTOCOL**,EFI_HANDLE*);
+#endif
+} bs={.HandleProtocol=handle,.LocateHandleBuffer=enumerate,.LoadImage=load},*gBS=&bs;
+#ifdef MU_FV
+#include "fv_host.inc"
+#endif
 #include "route.inc"
 static void EfiBootManagerBoot(EFI_BOOT_MANAGER_LOAD_OPTION *BootOption){
   attempts++;

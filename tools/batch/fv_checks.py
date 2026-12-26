@@ -67,7 +67,8 @@ def inspect_stage(inner, sec, source, expect_probe, sections, only, pe64, sha, o
         providers[role] = dict(index=order.index(key), pe=digest(data))
     serial = uuid.UUID('bb25cf6f-f1d4-11d2-9a0c-0090273fc1fd').bytes_le
     serial_hits = sorted(k for k, (_,data) in inner.items() if serial in data)
-    return dict(route=replay_menu(out_dir, menu), boot=boot,providers=providers,
+    mu_routes = {key:replay_menu(out_dir,menu,key) for key in ('mu-original','mu-candidate')}
+    return dict(mu_routes=mu_routes,route=replay_menu(out_dir, menu), boot=boot,providers=providers,
                 serial_refs=serial_hits,chain=chain,ddr_ranges=len(entries),
                 apriori=actual,apriori_sha256=sha(raw),dispatch_observed=False,
                 menu_pe=sha(menu),usb=usb)
@@ -163,10 +164,10 @@ def validate_boot(rows, menu_pe):
     assert vi is not None and bi is not None and vi < bi, 'APRIORI variables/BDS'
 
 
-def replay_menu(folder, menu):
+def replay_menu(folder, menu, variant='route'):
     # Keep each existing FV audit independent. Only the route gate consumes this record.
     try:
-        proc = subprocess.run([str(folder/'route/route-host'),'--pipe'], input=menu,
+        proc = subprocess.run([str(folder/variant/'route-host'),'--pipe'], input=menu,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return dict(error=type(exc).__name__)

@@ -21,6 +21,9 @@ import menu_guard
 import round7
 import round8
 import round9
+import mu_route
+import ram_review
+import trace_test
 from profiles import CASES, PROBE, LOADER, flags, guard, validate
 from sources import PINS, STAGE, ROOT, simulation, stage_scripts, script, section
 
@@ -172,7 +175,19 @@ def batch(root):
     run_step("GOP mock", lambda: early.check_mark(root,execute))
     run_step("menu path", lambda: early.reach(ws), "bounded")
 
+    def powershell():
+        probe = ROOT/'tools/batch/windows/Caihong-ReadOnly.ps1'
+        result = execute(['pwsh','-NoLogo','-NoProfile','-NonInteractive','-File',str(probe),
+                          '-SelfTest'], capture=True, timeout=40)
+        assert 'PASS offline PowerShell:' in result
+        return 'Offline PowerShell fixtures only / no device', dict(windows_host=False,device=False)
+
     parallel([
+        ("Mu FV original",lambda: mu_route.build(root,out/'mu-original',execute,False),"fetch"),
+        ("Mu FV candidate",lambda: mu_route.build(root,out/'mu-candidate',execute,True),"fetch"),
+        ("stage records",lambda: trace_test.check(out,execute)),
+        ("Windows parser",powershell),
+        ("RAM review",lambda: ram_review.check(root,results),"historical DTB","UFS rejection"),
         ("boot registration", lambda: round8.registration(root,execute), "fetch"),
         ("vendor synthetic", lambda: round8.vendor(execute)),
         ("boot route host", lambda: round9.prepare(root,out/"route",execute), "fetch"),
@@ -257,6 +272,8 @@ def batch(root):
     run_step("boot FV dependencies", lambda: round8.inventory(results,ten), *ten)
     run_step("FV to LoadImage", lambda: round9.verify(results,ten), "boot route host",
              "boot FV dependencies", *ten)
+    run_step("Mu routes vs FV", lambda: mu_route.compare(results,ten), "Mu FV original",
+             "Mu FV candidate", "FV to LoadImage", *ten)
     run_step("protocol inventory", lambda: evidence.inventory(results,all_names),
              "USB dependencies", *all_names)
 

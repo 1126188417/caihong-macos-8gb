@@ -48,7 +48,7 @@ def bds(root, out, execute):
         assert int(re.search(r'#define\s+LOAD_OPTION_'+name+r'\s+(0x\w+)', spec)[1], 16) == value
     body = section(reg,'STATIC CONST CHAR16  mFirmwareMarker','STATIC\nBOOLEAN\nFvHasFile')
     body += function(reg,'STATIC\nVOID *\nBuildLoadOption (')
-    for start in ('EFI_STATUS\nBdsWaitForSingleEvent (','VOID\nBdsWait (','BOOLEAN\nBootBootOptions ('):
+    for start in ('EFI_STATUS\nBdsWaitForSingleEvent (','VOID\nBdsReadKeys (','VOID\nBdsWait (','BOOLEAN\nBootBootOptions ('):
         body += function(code,start)
     (out/'bds.inc').write_text(body)
     exe = str(out/'bds-host')
@@ -62,7 +62,16 @@ def bds(root, out, execute):
             raise
     else:
         raise AssertionError('missing hotkey unarmed-wait control')
-    return 'Serializer + BDS filters / 3 Stall requests / alternate unarmed wait trapped', dict(
+    for case, trap in [('stall-stop',88),('input-stop',89)]:
+        try:
+            execute([exe,case],timeout=5)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != trap:
+                raise
+        else:
+            raise AssertionError('missing BDS trap: '+case)
+    return 'Serializer + BDS filters / 3 Stall requests / wait, Stall and input traps', dict(
+        stall_trap=88,input_trap=89,
         mock=True, stall_requests=3, alternate_arm_trap=87, image_started=False)
 
 

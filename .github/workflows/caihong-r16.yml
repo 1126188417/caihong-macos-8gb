@@ -1,0 +1,50 @@
+name: Caihong R16 host XNU and packed driver
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/caihong-batch]
+    paths: ['tools/r16/**', '.github/workflows/caihong-r16.yml']
+permissions:
+  contents: read
+concurrency:
+  group: caihong-r16
+  cancel-in-progress: false
+jobs:
+  xnu:
+    if: github.repository == '1126188417/caihong-macos-8gb' && (github.ref == 'refs/heads/ci/caihong-batch' || github.ref == 'refs/heads/main')
+    runs-on: macos-26
+    timeout-minutes: 90
+    outputs:
+      receipt: ${{ steps.probe.outputs.receipt }}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify H3 and fetch its pinned sources
+        run: |
+          python3 -IB tools/r16/prepare.py steps
+          bash -eo pipefail "$RUNNER_TEMP/r16/0.sh"
+      - name: Prepare macOS
+        run: bash -eo pipefail "$RUNNER_TEMP/r16/1.sh"
+      - name: Build EFI codec and host reader
+        run: |
+          bash -eo pipefail "$RUNNER_TEMP/r16/2.sh"
+          "$PYTHON_BIN" -IB tools/r16/prepare.py build
+      - name: Restore bounded loader
+        run: bash -eo pipefail "$RUNNER_TEMP/r16/3.sh"
+      - name: XNU prelink, H3 FAT, driver readback and layout
+        id: probe
+        run: bash -eo pipefail "$RUNNER_TEMP/r16/4.sh"
+  report:
+    needs: xnu
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    name: R16 ${{ needs.xnu.result }} ${{ needs.xnu.outputs.receipt || 'NO-RECEIPT' }}
+    steps:
+      - run: echo "Host only. No device image exported."

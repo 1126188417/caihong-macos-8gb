@@ -25,6 +25,7 @@
 | [静默定时器与启动路径](docs/round7-results.md) | [第七轮 47 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51895684976)，10 组离线固件，新增 54 个模拟场景。另在本地核对 8 条启动项登记路径及合成备份 | 无法防止底层计数器停滞。未证明真机已进入菜单，保持 Arch |
 | [菜单前启动链与 BDS](docs/round8-results.md) | [第八轮 53 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51898732623)，10 组 FD 与第七轮相同；核实注册驱动还依赖 PCD，复现菜单前另一条未启动定时器等待 | 默认路径仍依赖计数器，未确定黑屏位置。厂商覆盖层只支持保留区范围，不能确定行距或格式 |
 | [第八、九轮合并报告](docs/round9-results.md) | [第九轮 55 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51911461458)。十组 FV 的应用字节与模拟 LoadImage 请求相同，覆盖 13 个场景 | FV2、路径及变量服务仍是模拟，未执行应用；首卷无路径、BootOrder 写失败均可阻断请求 |
+| [第十轮 · Arch 到 Windows 只读准备](docs/round10-results.md) | [61 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51914709939)。固定 Mu 路径与读取、两组主机对照、阶段包解码、PowerShell 自测和历史 v2 地址冲突审计 | 只有只读预检工具。未证明真实日志外送、黑屏强制返回或安全装载，不做设备启动 |
 
 ## 一次检查多个组合
 

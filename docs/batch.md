@@ -2,6 +2,12 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 第十轮 · 离线诊断和只读预检
+
+[本轮报告](round10-results.md)。保留第九轮 55 项，新增 `Mu FV original`、`Mu FV candidate`、`Mu routes vs FV`、`stage records`、`RAM review`、`Windows parser`。两个变体用独立目录，复用相同十个 FV；`results.<配置>.details.audit.mu_routes` 只记录摘要、长度、场景与未启动标志。路径修复只在主机临时副本，不进入真实固件。`RAM review` 通过表示正确识别旧头部的地址冲突，不是可启动结论。Windows 检查仅执行 `-SelfTest`，不调用设备工具。阶段包没有物理接收后端。
+
+本机日志和备份不属于 CI，禁止上传。普通复核不重跑构建。先核对已有运行和下载档案。当前停在[Windows 只读预检说明](windows-readonly.md)之前，等待独立复核。
+
 ## 第九轮 · 从查找应用到模拟 LoadImage
 
 [第八、九轮合并报告](round9-results.md)。`boot route host` 与其他主机检查并行，提取锁定版本的注册、变量解码、BDS 筛选与加载请求片段。先用无代码 PE 头夹具做接口检查。`FV to LoadImage` 复用原十组编译，使用每个内层 FV 的 UniXNU 应用 PE，逐字节比对模拟请求中的缓冲区。每组检查 13 个场景，记录在 `results.<配置>.details.audit.route`；不要把这些场景当作额外的固件组或 Actions 项。

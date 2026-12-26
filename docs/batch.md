@@ -2,9 +2,15 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 第八轮 · 菜单出现之前
+
+[第八轮报告](round8-results.md)保留原 47 项，并入 `boot registration`（原注册入口和模拟变量）、`vendor synthetic`（临时合成 ZIP，无真实备份）、`BDS host`（实际序列化、等待及筛选函数）、`boot sources`（固定源码、依赖表达式反例）、`pre-menu signals`（计数器与串口路径）和 `boot FV dependencies`（10 个内层卷）。前五项与其他独立主机检查分组并发，固件仍按原序分别构建。只需查看同一份 JSON 中各配置的 `details.audit.boot`、`serial_refs`、`usb`，不上传 FD。
+
+`BDS host` 使用内存中的假设备路径和启动返回值，不执行应用。负对照要求热键分支的未启动等待触发特定退出码 87，不接受超时。`menu-poll` 仍只覆盖应用菜单内的单次等待，不会改变更早的 BDS 行为。
+
 ## 事件不再送达
 
-[第七轮](round7-results.md)增加 silent timer、reset evidence、handoff limits、menu-poll、boot components 五项。旧的 USB inventory 与 protocol inventory 分别保留前八组、前九组范围。主机启动项和 vendor 备份测试单独运行，不计入 Actions 总数。
+[第七轮](round7-results.md)增加 silent timer、reset evidence、handoff limits、menu-poll、boot components 五项。旧的 USB inventory 与 protocol inventory 分别保留前八组、前九组范围。当轮主机启动项和合成 vendor 测试单独运行，未计入当轮 Actions 总数。
 
 ## 菜单定时器与黑屏证据
 
@@ -97,7 +103,7 @@ alpha PASS 4 MiB / 14 SEC / e1aa0b3065bf
 
 - [sources.py](../tools/batch/sources.py) 固定六份工作流的文件摘要，只提取指定步骤。先核对差异，再更新摘要。禁止整段执行原打包任务。
 - [profiles.py](../tools/batch/profiles.py) 集中定义开关和约束。历史错误组合及另外两个反例应被拒绝。仅在临时源码中将看门狗协议从嵌套的存储条件中分离，排除存储日志调用，保持 UFS 选项关闭。没有修改上游仓库。
-- [run.py](../tools/batch/run.py) 管理前置关系、编译、审计与报告。修改实验代码先在 `ci/caihong-batch` 分支提交，将多个待验证改动集中推送一次。该分支仅当新工作流或 `tools/batch/` 变化时触发。主分支手动触发。
+- [run.py](../tools/batch/run.py) 管理前置关系、编译、审计与报告。修改实验代码先在 `ci/caihong-batch` 分支提交，将多个待验证改动集中推送一次。该分支按路径触发：合并工作流自身、`tools/batch/**`、`tests/check_registration.py`、`tests/registration_host.c`、`tests/check_vendor_display.py` 或 `tools/vendor_display.py`。主分支手动触发。
 - 有 Python 3.11+、PyYAML、Bash、cpp 和固定版原始探针文件时，可从仓库根目录运行 `python3 -B tools/batch/run.py --check /path/to/PadProbeResetDxe.c`，只核对脚本与预处理条件，不编译固件。
 
 交给下一位协作者时，提供运行链接、提交、首个失败项、其他独立失败项和一项能改变判断的后续测试。无需粘贴全部编译日志。

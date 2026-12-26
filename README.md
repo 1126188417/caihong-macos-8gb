@@ -26,6 +26,7 @@
 | [菜单前启动链与 BDS](docs/round8-results.md) | [第八轮 53 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51898732623)，10 组 FD 与第七轮相同；核实注册驱动还依赖 PCD，复现菜单前另一条未启动定时器等待 | 默认路径仍依赖计数器，未确定黑屏位置。厂商覆盖层只支持保留区范围，不能确定行距或格式 |
 | [第八、九轮合并报告](docs/round9-results.md) | [第九轮 55 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51911461458)。十组 FV 的应用字节与模拟 LoadImage 请求相同，覆盖 13 个场景 | FV2、路径及变量服务仍是模拟，未执行应用；首卷无路径、BootOrder 写失败均可阻断请求 |
 | [第十轮 · Arch 到 Windows 只读准备](docs/round10-results.md) | [61 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51914709939)。固定 Mu 路径与读取、两组主机对照、阶段包解码、PowerShell 自测和历史 v2 地址冲突审计 | 只有只读预检工具。未证明真实日志外送、黑屏强制返回或安全装载，不做设备启动 |
+| [第十一轮 · v2 写序和回执边界](docs/round11-results.md) | [63 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51927007259)。区分文件偏移、声明地址和实际落点；回放 initrd 双驱动，检验回执截断、错号和 Windows 空字段 | 条件模型显示可能覆盖活指令或树头，非真机结论。未取得原始 GPT 和分区摘要；不试启 |
 
 ## 一次检查多个组合
 

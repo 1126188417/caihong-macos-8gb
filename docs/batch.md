@@ -2,6 +2,12 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 第十一轮 · 地址存活期和 initrd 消费者
+
+[第十一轮报告](round11-results.md)。保留第十轮 61 项，增加 `v2 lifetimes`（锁定 Shim 指令及窗口/边界模型）、`initrd consumers`（两个驱动入口、真实 libfdt 与模拟协议）。主机请求和设备观察严格分开，CI 不下载个人资料。`stage records` 扩展到目标阶段和全部单字节翻转、截断边界，`Windows parser` 拒绝空字段跨行。
+
+仅对已核验的历史公共 ZIP，在可信仓库根目录可执行 `python3 -B tools/batch/ram_review.py <旧ZIP路径>` 复算历史布局，包含文件偏移、FAT 空闲簇和两种写序的区别。该工具使用同目录 `lifetimes.py`，不要单独下载一个脚本或以 `-O` 关闭断言。模拟器不启动设备。历史包不等于试启许可。
+
 ## 第十轮 · 离线诊断和只读预检
 
 [本轮报告](round10-results.md)。保留第九轮 55 项，新增 `Mu FV original`、`Mu FV candidate`、`Mu routes vs FV`、`stage records`、`RAM review`、`Windows parser`。两个变体用独立目录，复用相同十个 FV；`results.<配置>.details.audit.mu_routes` 只记录摘要、长度、场景与未启动标志。路径修复只在主机临时副本，不进入真实固件。`RAM review` 通过表示正确识别旧头部的地址冲突，不是可启动结论。Windows 检查仅执行 `-SelfTest`，不调用设备工具。阶段包没有物理接收后端。

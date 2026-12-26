@@ -2,6 +2,10 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 第十二轮 · 复制前检查
+
+[第十二轮报告](round12-results.md)。在 63 项之上增加 shim guard，复用 Unicorn、固定历史 DTB 和原始 BootShim。新汇编只作为独立模拟输入，不参与固件编译或打包。检查结果在 results 下的 shim guard 行。
+
 ## 第十一轮 · 地址存活期和 initrd 消费者
 
 [第十一轮报告](round11-results.md)。保留第十轮 61 项，增加 `v2 lifetimes`（锁定 Shim 指令及窗口/边界模型）、`initrd consumers`（两个驱动入口、真实 libfdt 与模拟协议）。主机请求和设备观察严格分开，CI 不下载个人资料。`stage records` 扩展到目标阶段和全部单字节翻转、截断边界，`Windows parser` 拒绝空字段跨行。

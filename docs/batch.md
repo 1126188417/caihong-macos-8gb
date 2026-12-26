@@ -2,6 +2,12 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 菜单定时器与黑屏证据
+
+[第六轮](round6-results.md)保留第五轮检查，新增 `timer faults`、`USB dependencies`、`frame bounds`、`menu-guard`、`protocol inventory`。原 `USB inventory` 仍只看前八组。不要把原模拟器主动返回的等待错误当作修复证明；严格负对照必须在未启动的定时器进入等待时以 86 退出，候选不得走到这里。
+
+同一任务中，分目录的 ARM64 模拟和互不写入对方源文件的主机检查分批并发，最多三个工作线程；日志各自收集，汇总串行写入。固件使用独立输出目录，逐个编译并恢复临时源码。配置或依赖失败时先看出错行，再看 `SKIP` 链；不要删除断言或重复启动已在运行的任务。
+
 ## 菜单首帧与 USB 检查
 
 [第五轮](menu-marker.md)在 33 项基础上加入图形协议注册、菜单模拟、第八组固件与 USB 依赖检查。共 37 项，包含环境准备和编译步骤。
@@ -72,6 +78,7 @@ alpha PASS 4 MiB / 14 SEC / e1aa0b3065bf
 | alpha | 增加面板图样代码 | 图样代码编译与链接 |
 | early-gop | 基于 reset，在 SimpleFb 注册后尝试画中央色块 | 驱动摘要和绘图条件 |
 | menu-marker | 基于 early-gop，图形菜单初绘后尝试画左上角色块 | 菜单应用摘要和对照模块一致性 |
+| menu-guard | 基于 menu-marker，定时器错误不再选择菜单动作 | 两处调用者、应用 PE、完整 APRIORI、三个对照 PE |
 
 前六个是有依赖关系的对照组。watch 同时改变了协议代码和两个开关，需要结合日志判断。各组从固定源码生成，输出目录分开。**编译成功不代表看门狗运行、显示点亮或 DXE 已进入。**
 

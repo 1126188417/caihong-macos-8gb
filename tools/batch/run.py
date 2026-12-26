@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import diagnostics as diag
+import combined
 from profiles import CASES, PROBE, LOADER, flags, guard, validate
 from sources import PINS, STAGE, ROOT, simulation, stage_scripts, script, section
 
@@ -130,6 +131,14 @@ def batch(root):
                                     diag.memory(ranges())), "overlay")
     run_step("DXE host", host, "overlay")
     run_step("menu reset", lambda: diag.menu(root / "unixnu"), "fetch")
+
+    run_step("upstream", lambda: combined.upstream(execute,sources["scripts"]["fetch"]), "syntax")
+    run_step("shared DTS", lambda: combined.common(execute,sources["scripts"]["fetch"]), "syntax")
+    run_step("source diff", lambda: combined.compare(root,execute), "fetch","upstream")
+    run_step("UFS rejection", lambda: combined.storage(root), "fetch","upstream")
+    run_step("scanout", lambda: combined.display(root,execute), "fetch","upstream")
+    run_step("generated ADT", lambda: combined.window(root,execute,sources["scripts"]["bounded"]),
+             "bounded","upstream","shared DTS")
 
     def build(name, values):
         opts = flags(values)

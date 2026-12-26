@@ -104,15 +104,26 @@ def lifetime(results):
 
 def diagnostics(ws):
     # Inspect generated module build inputs, not just platform defaults.
+    dsc=(ws/'Platforms/OnePlus/caihongPkg/caihong.dsc').read_text()
+    assert 'AdvancedLoggerHdwPortLibNull.inf' in dsc and 'PcdAdvancedLoggerLocator|FALSE' in dsc
+    assert re.search(r'DEFINE\s+PAD_PROBE_USB_LOG\s*=\s*0\s*$',dsc,re.M)
+    assert 'AdvancedLogDxe.inf' in dsc
+    plugin=''.join(checked(ws.parent/'unixnu/package/UniXNUPkg/Driver/AdvancedLogDxe/AdvancedLogDxe.c',
+        'aa76c504a222cb79982dee09ab3cb913b33382da19cf07c68b99ddd9cf9d3745'))
+    run=plugin.split('AdvancedLogRun (',1)[1]
+    assert run.index('Gop == NULL')<run.index('CollectLog (&LogLen)')<run.index('gBS->CreateEvent (EVT_TIMER')
+    assert 'QrEncodeData (' in plugin and '&gUniXNUMenuPluginProtocolGuid' in run
     base=ws/'Build/caihongPkg/RELEASE_CLANGPDB/AARCH64'
-    candidates=[p for p in base.rglob('Makefile') if p.parent.name=='PadInitrdDxe']
-    assert len(candidates)==1, len(candidates)
-    make=candidates[0].read_text(errors='replace')
+    candidates=[p for p in base.rglob('*') if 'padinitrddxe' in str(p).lower() and
+                p.is_file() and (p.name.lower() in ('makefile','gnumakefile','static_library_files.lst')
+                or p.suffix.lower() in ('.map','.rsp','.lst'))]
+    make='\n'.join(p.read_text(errors='replace') for p in candidates)
+    assert (base.parent/'FV/SILICIUM_UEFI.fd').stat().st_size==4194304
     names=sorted(set(re.findall(r'\b[A-Za-z0-9_]*(?:DebugLib|SerialPortLib)[A-Za-z0-9_]*\b',make)))
     null=any('debuglibnull' in n.lower() for n in names)
-    return 'PadInitrdDxe build / '+(', '.join(names) or 'libraries unresolved')+' / no receiver proof',dict(
+    return f'PadInitrdDxe {len(candidates)} files / '+(', '.join(names) or 'libraries unresolved')+' / no receiver proof',dict(
         names=names,null_hint=null,debug_disabled_hint='MDEPKG_NDEBUG' in make,
-        independent_receiver_verified=False)
+        independent_receiver_verified=False,port_null=True,usb_default=False,menu_needs_gop_and_timer=True)
 
 
 def h3(root):

@@ -48,6 +48,7 @@ typedef int32_t INT32;
 typedef size_t UINTN;
 typedef void *EFI_HANDLE;
 typedef int EFI_SYSTEM_TABLE,EFI_STATUS,EFI_BLOCK_IO_PROTOCOL;
+enum {EFI_SUCCESS,EFI_COMPROMISED_DATA,EFI_NOT_FOUND,EFI_INVALID_PARAMETER,EFI_BAD_BUFFER_SIZE,EFI_MEDIA_CHANGED,EFI_WRITE_PROTECTED,EFI_OUT_OF_RESOURCES};
 #ifdef PACKED_HOST
 #include "packed_codec.h"
 #else
@@ -55,7 +56,6 @@ typedef int EFI_DECOMPRESS_PROTOCOL;
 #endif
 typedef struct {UINTN Address,Length;} EFI_MEMORY_REGION_DESCRIPTOR;
 typedef struct {int MediaId,RemovableMedia,MediaPresent,LogicalPartition,ReadOnly,WriteCaching,BlockSize,IoAlign; EFI_LBA LastBlock;} EFI_BLOCK_IO_MEDIA;
-enum {EFI_SUCCESS,EFI_COMPROMISED_DATA,EFI_NOT_FOUND,EFI_INVALID_PARAMETER,EFI_BAD_BUFFER_SIZE,EFI_MEDIA_CHANGED,EFI_WRITE_PROTECTED,EFI_OUT_OF_RESOURCES};
 static UINT64 hob;
 static UINT8 *mem;
 static int published;

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import diagnostics as diag
 import combined
+import early
 from profiles import CASES, PROBE, LOADER, flags, guard, validate
 from sources import PINS, STAGE, ROOT, simulation, stage_scripts, script, section
 
@@ -140,6 +141,10 @@ def batch(root):
     run_step("generated ADT", lambda: combined.window(root,execute,sources["scripts"]["bounded"]),
              "bounded","upstream","shared DTS")
 
+    run_step("historical DTB", lambda: early.check_tree(root,execute), "syntax")
+    run_step("GOP mock", lambda: early.check_mark(root,execute))
+    run_step("menu path", lambda: early.reach(ws), "bounded")
+
     def build(name, values):
         opts = flags(values)
         manifest = {"FD_BASE":"0xa7100000", "FD_SIZE":"0x400000", "FD_BLOCKS":1024,
@@ -182,6 +187,9 @@ def batch(root):
         if values[1]:
             deps.append("probe preflight")
         run_step(name, lambda: build(name, values), *deps)
+
+    run_step("early-gop", lambda: early.build_mark(ws,build,CASES["reset"],results["reset"]),
+             "reset","GOP mock","menu path")
 
 
 if __name__ == "__main__":

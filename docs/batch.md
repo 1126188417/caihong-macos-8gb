@@ -2,6 +2,10 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 菜单前显示检查
+
+[第四轮](early-gop.md)增加历史 DTB、图形协议模拟、菜单路径和第七组编译。仅在 early-gop 临时变体修改 SimpleFb，原来六个对照保持不变。报告中的历史 DTB 字段是观测值，0 代表对应文本未命中。
+
 ## 上游比较与生成的设备树
 
 [联合验证](combined-8gb.md)在原有 23 项上增加两项固定输入准备、上游差异、直连存储拒绝、双帧检查和实际生成的 ADT 与主机加载器联测。UFS rejection 通过表示测试正确识别了不兼容。六份 UEFI 继续沿用原固定版本。

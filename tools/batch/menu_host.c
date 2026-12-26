@@ -1,6 +1,11 @@
 // Host only. Model the menu event queue, never reset, access USB or use real time.
 #include "types.inc"
 #include <string.h>
+#include <stdlib.h>
+#ifndef STRICT
+#define STRICT 0
+#endif
+#define EFI_ABORTED 21
 #define VOID void
 #define IN
 #define BOOLEAN int
@@ -20,24 +25,30 @@ enum {SCAN_UP=1,SCAN_DOWN,SCAN_HOME,SCAN_END,SCAN_RIGHT,SCAN_SUSPEND,
 enum {UniXNUUiHeadless,UniXNUUiText,UniXNUUiGraphics,TimerPeriodic,TimerCancel,EVT_TIMER,TPL_CALLBACK};
 typedef struct {int Mode; UINTN Width, Height; EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop; int Notice[1];} UNIXNU_UI;
 typedef struct { UINTN EntryCount, DefaultIndex, RotateSeconds, FallbackTimeout; INTN Timeout; } UNIXNU_CONFIG;
-enum {Normal,CreateFail,ArmFail,WaitFail,KeyPress,LostGop,BadStride,BltFail};
-static int fault,armed,ticks,done,started,clears,draws,keys,reads;
+enum {Normal,CreateFail,ArmFail,WaitFail,KeyPress,LostGop,BadStride,BltFail,WaitAfterKey};
+static int fault,armed,ticks,done,started,clears,draws,keys,reads,waits,creates,arms,cancels;
 static int create(int flags,int tpl,void *a,void *b,EFI_EVENT *out){
+  assert(++creates==1);
   if(fault==CreateFail)return 1;
   *out=&armed;return 0;
 }
 static int timer(EFI_EVENT e,int type,UINTN period){
   assert(e==&armed);
-  if(type==TimerCancel){armed=0;return 0;}
+  if(type==TimerCancel){assert(++cancels==1);armed=0;return 0;}
+  assert(++arms==1);
   if(fault==ArmFail)return 1;
   assert(period==1000000);armed=1;return 0;
 }
-static int close_event(EFI_EVENT e){assert(e==&armed && !armed);done++;return 0;}
+static int close_event(EFI_EVENT e){assert(e==&armed && !armed);assert(++done==1);return 0;}
 static int wait_event(UINTN n,EFI_EVENT *events,UINTN *which){
   assert(events[0]==&armed && n>=1);
-  if(!armed || fault==WaitFail)return 1; // bounded mock escape, real wait may block
+  ++waits;
+  // Strict comparison: terminate the process at the illegal call. Never
+  // supply a synthetic EFI error to let the firmware escape this wait.
+  if(STRICT && !armed)_Exit(86);
+  if(!armed || fault==WaitFail || (fault==WaitAfterKey && reads))return 1; // legacy or injected error
   assert(++ticks<=1000);
-  *which=(fault==KeyPress && (ticks==10 || ticks==160))?1:0;
+  *which=(keys && (ticks==10 || ticks==160))?1:0;
   return 0;
 }
 static int read_key(void *self,EFI_INPUT_KEY *k){
@@ -72,26 +83,41 @@ static void UniXNUUiDrawFrame(UNIXNU_UI *Ui,UNIXNU_CONFIG *Config){
   FillRect(Ui,0,0,Ui->Width,Ui->Height,mBackground);
 }
 #include "loop.inc"
+#if STRICT == 1
+#include "guards.inc"
+#endif
 int main(void){
   int cases=0;
   for(int mode=0;mode<=2;mode++)for(int duration=12;duration<=36;duration+=24)
-  for(fault=Normal;fault<=BltFail;fault++){
+  for(fault=Normal;fault<=(STRICT ? WaitAfterKey : BltFail);fault++){
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION i={3000,2120,3000,PixelBlueGreenRedReserved8BitPerColor};
     MODE m={&i,sizeof(i),0xd5100000,25440000};
     struct GOP g={&m,blt};
     UNIXNU_UI ui={mode,3000,2120,mode==2?&g:NULL,{0}};
     UNIXNU_CONFIG config={2,0,0,duration,duration};
     ticks=done=started=armed=clears=draws=reads=0;
-    keys=fault==KeyPress;st.ConIn=keys?&input:NULL;
+    waits=creates=arms=cancels=0;
+    keys=fault==KeyPress || fault==WaitAfterKey;st.ConIn=keys?&input:NULL;
     memset(pixels,0,sizeof(pixels));
     assert(CaihongEarlyMark(&g,0)==0 && pixels[1000][950]==3);
     started=1;
     if(fault==BadStride)i.PixelsPerScanLine=3008;
     UINTN selected=UniXNUMenuRun(&ui,&config,TRUE);
-    assert(!armed && done==(fault!=CreateFail));
+    assert(creates==1 && !armed && done==(fault!=CreateFail));
+    assert(arms==done && cancels==(done && !(STRICT && fault==ArmFail)));
+    if(STRICT==1){
+      int failed=(fault>=CreateFail && fault<=WaitFail) || fault==WaitAfterKey;
+      assert((selected==config.EntryCount)==failed);
+#if STRICT == 1
+      assert(main_guard(config,selected)==(failed ? EFI_ABORTED : EFI_SUCCESS));
+      assert(tools_guard(config,selected)==(failed ? EFI_ABORTED : EFI_SUCCESS));
+#endif
+      assert(waits==ticks+(fault==WaitFail || fault==WaitAfterKey));
+      if(fault==WaitAfterKey)assert(ticks==10 && reads==1);
+    }
     if(fault==KeyPress)assert(ticks==160 && reads==2 && selected==1);
     else if(fault>=CreateFail && fault<=WaitFail)assert(ticks==0);
-    else assert(selected==0 && ticks==duration*10);
+    else if(fault!=WaitAfterKey)assert(selected==0 && ticks==duration*10);
     if(mode==2 && fault!=LostGop){
       assert(clears==1 && !pixels[1000][950]);
       if(!MARKED || fault==BadStride || fault==BltFail){

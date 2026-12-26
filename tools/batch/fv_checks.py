@@ -33,7 +33,11 @@ def inspect_stage(inner, sec, source, expect_probe, sections, only, pe64, sha):
     # Search the decompressed inner FV files, not the Android input. A GUID
     # reference alone does not prove protocol publication or cable operation.
     protocol=uuid.UUID("d9d9ce48-44b8-4f49-8e3e-2a3b927dc6c1").bytes_le
-    usb=dict(export_driver="f86fd647-df69-478a-a487-f8460245a673" in inner,
+    logger=uuid.UUID("434f695c-ef26-4a12-9eba-ddef0097497c").bytes_le
+    usb=dict(logger_files=sum(logger in data for kind,data in inner.values()),
+             logger_in_core=any(logger in data for kind,data in inner.values() if kind==0x05),
+             menu_plugin="8d4e7f50-3a2c-4c9a-9e1b-50c4c8472d41" in inner,
+             export_driver="f86fd647-df69-478a-a487-f8460245a673" in inner,
              guid_files=sum(protocol in data for kind,data in inner.values()))
-    return dict(ddr_ranges=len(entries),apriori=actual,dispatch_observed=False,
+    return dict(ddr_ranges=len(entries),apriori=actual,apriori_sha256=sha(raw),dispatch_observed=False,
                 menu_pe=sha(menu),usb=usb)

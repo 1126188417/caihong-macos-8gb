@@ -30,7 +30,7 @@ def marked(code):
     return code.replace(start,helper+"\n"+start).replace(hit,call+hit)
 
 
-def simulate(lib,out,execute):
+def simulate(lib,out,execute,strict=0,guarded=None):
     code=checked(lib/"Menu.c",MENU_SHA)
     ui=checked(lib/"Ui.c",UI_SHA)
     fill="FillRect (Ui, 0, 0, Ui->Width, Ui->Height, mBackground);"
@@ -39,14 +39,18 @@ def simulate(lib,out,execute):
     (out/"types.inc").write_text((HERE/"test_early.c").read_text().split("static int calls,")[0])
     (out/"fill.inc").write_text(section(ui,"STATIC\nVOID\nFillRect (","//\n// Draw Text"))
     defs=section(code,"#define TICK_MS","#ifndef SCAN_SUSPEND")
-    for variant,src in enumerate((code,marked(code))):
+    variants = [(1,guarded)] if guarded else enumerate((code,marked(code)))
+    for variant,src in variants:
         start="STATIC\nEFI_STATUS\nCaihongMenuMark (" if variant else "UINTN\nUniXNUMenuRun ("
         loop=section(src,start,"//\n// The Tools submenu")
         (out/"loop.inc").write_text(defs+loop)
         exe=out/"menu-host"
-        execute(["gcc","-O2","-Wall","-Werror","-Wno-unused-but-set-variable",f"-DMARKED={variant}",
+        execute(["gcc","-O2","-Wall","-Werror","-Wno-unused-but-set-variable",f"-DMARKED={variant}",f"-DSTRICT={strict}",
                  "-I",str(out),"-I",str(HERE),str(HERE/"menu_host.c"),"-o",str(exe)])
-        assert execute([str(exe)],capture=True).strip()==f"menu variant={variant} cases=48"
+        expected = 54 if guarded else 48
+        assert execute([str(exe)],capture=True,timeout=10).strip()==f"menu variant={variant} cases={expected}"
+    if strict:
+        return
     return "96 cases / graphics clear erases center / 12 and 36 s headless mock",dict(
         cases=96,timeout_seconds=[12,36],actual_elapsed_time=False,hardware=False)
 

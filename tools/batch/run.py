@@ -1,4 +1,7 @@
 """Run independent checks to completion. Never package or export firmware."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from threading import local
 import html
 import json
 import os
@@ -13,12 +16,14 @@ import diagnostics as diag
 import combined
 import early
 import menu_probe
+import evidence
+import menu_guard
 from profiles import CASES, PROBE, LOADER, flags, guard, validate
 from sources import PINS, STAGE, ROOT, simulation, stage_scripts, script, section
 
 REPORT = ROOT / "batch-report.json"
 results = {}
-log = None
+worker = local()
 
 
 def publish():
@@ -35,12 +40,12 @@ def publish():
         Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(lines) + "\n")
 
 
-def run_step(name, action, *deps):
-    global log
+def evaluate(name, action, *deps):
+    diagnostics = []
     blocked = [key for key in deps if results[key]["status"] != "PASS"]
     start = time.monotonic()
-    print(f"::group::{name}", flush=True)
     with tempfile.TemporaryFile(mode="w+") as log:
+        worker.log = log
         try:
             if blocked:
                 row = dict(status="SKIP", note="Requires " + ", ".join(blocked))
@@ -53,15 +58,34 @@ def run_step(name, action, *deps):
             errors = [s for s in lines if re.search(
                 r"(?i)fatal:|error:|error [0-9a-f]{4}:|undefined symbol|no such file|not found", s)]
             for line in list(dict.fromkeys(errors[:10] + lines[-18:])):
-                print("  " + line[:420])
+                diagnostics.append("  " + line[:420])
             msg = (errors or lines[-1:] or [str(exc)])[0] if isinstance(
                 exc, subprocess.CalledProcessError) else str(exc)
             row = dict(status="FAIL", note=(msg or type(exc).__name__)[:240])
     row["seconds"] = round(time.monotonic() - start, 1)
+    return name, row, diagnostics
+
+
+def record(name, row, diagnostics):
+    print(f"::group::{name}", flush=True)
+    for line in diagnostics:
+        print(line)
     results[name] = row
     print(name, row["status"], row["note"], flush=True)
     print("::endgroup::", flush=True)
     publish()
+
+
+def run_step(*args):
+    record(*evaluate(*args))
+
+
+def parallel(steps):
+    # Independent siblings only. Never publish reports from worker threads.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        pending = [pool.submit(evaluate, *args) for args in steps]
+        for future in pending:
+            record(*future.result())
 
 
 def batch(root):
@@ -74,9 +98,10 @@ def batch(root):
     sources = {}
     builds = set()
 
-    def execute(argv, cwd=root, stdin=None, capture=False):
+    def execute(argv, cwd=root, stdin=None, capture=False, timeout=None):
         return subprocess.run(argv, cwd=cwd, env=env, input=stdin, text=True, check=True,
-                              stdout=subprocess.PIPE if capture else log, stderr=log).stdout
+                              stdout=subprocess.PIPE if capture else worker.log,
+                              stderr=worker.log, timeout=timeout).stdout
 
     def setup():
         code = section(script("v21"), "/usr/bin/python3 -m venv env", "cat > probe.s")
@@ -97,9 +122,7 @@ def batch(root):
 
     run_step("archive", archive)
     run_step("Unicorn", setup)
-    for key in PINS:
-        if key != STAGE:
-            run_step(key, lambda: simulate(key), "Unicorn")
+    parallel([(key, lambda key=key: simulate(key), "Unicorn") for key in PINS if key != STAGE])
 
     def stage():
         sources["scripts"], sources["env"], sources["inspect"] = stage_scripts()
@@ -146,10 +169,21 @@ def batch(root):
     run_step("GOP mock", lambda: early.check_mark(root,execute))
     run_step("menu path", lambda: early.reach(ws), "bounded")
 
-    run_step("GOP registration", lambda: menu_probe.registration(ws,execute), "overlay")
-    run_step("menu simulation", lambda: menu_probe.simulate(root/menu_probe.LIB,out,execute), "fetch")
+    parallel([
+        ("GOP registration", lambda: menu_probe.registration(ws,execute), "overlay"),
+        ("menu simulation", lambda: menu_probe.simulate(root/menu_probe.LIB,out,execute), "fetch"),
+        ("timer faults", lambda: menu_guard.check(root/menu_probe.LIB,out/"strict",execute), "fetch"),
+        ("USB dependencies", lambda: evidence.dependencies(ws), "overlay"),
+        ("frame bounds", lambda: evidence.display(root), "overlay"),
+    ])
 
     def build(name, values):
+        with ExitStack() as stack:
+            for path in (ws / PROBE, ws / LOADER):
+                stack.callback(path.write_bytes, path.read_bytes())
+            return compile_one(name, values)
+
+    def compile_one(name, values):
         opts = flags(values)
         manifest = {"FD_BASE":"0xa7100000", "FD_SIZE":"0x400000", "FD_BLOCKS":1024,
                     "DEVICE_MODEL":0, "ENABLE_SECUREBOOT":0, "PAD_RAMDISK_ONLY":1,
@@ -200,6 +234,11 @@ def batch(root):
              "early-gop","menu simulation","GOP registration")
     names=[*CASES,"early-gop","menu-marker"]
     run_step("USB inventory", lambda: menu_probe.usb(results,names), *names)
+    run_step("menu-guard", lambda: menu_guard.build_guarded(ws,build,CASES["reset"],results["menu-marker"]),
+             "menu-marker", "timer faults")
+    all_names = [*names, "menu-guard"]
+    run_step("protocol inventory", lambda: evidence.inventory(results,all_names),
+             "USB dependencies", *all_names)
 
 
 if __name__ == "__main__":

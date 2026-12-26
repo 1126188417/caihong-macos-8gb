@@ -2,6 +2,12 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 第九轮 · 从查找应用到模拟 LoadImage
+
+[第八、九轮合并报告](round9-results.md)。`boot route host` 与其他主机检查并行，提取锁定版本的注册、变量解码、BDS 筛选与加载请求片段。先用无代码 PE 头夹具做接口检查。`FV to LoadImage` 复用原十组编译，使用每个内层 FV 的 UniXNU 应用 PE，逐字节比对模拟请求中的缓冲区。每组检查 13 个场景，记录在 `results.<配置>.details.audit.route`；不要把这些场景当作额外的固件组或 Actions 项。
+
+`route.error` 表示进程、超时或回读失败；前置失败下游标 SKIP。模拟环境不调用真实变量服务，不加载或执行镜像。实际应用字节只在临时工作区和进程间传递，上传清单仍仅为脱敏 JSON。
+
 ## 第八轮 · 菜单出现之前
 
 [第八轮报告](round8-results.md)保留原 47 项，并入 `boot registration`（原注册入口和模拟变量）、`vendor synthetic`（临时合成 ZIP，无真实备份）、`BDS host`（实际序列化、等待及筛选函数）、`boot sources`（固定源码、依赖表达式反例）、`pre-menu signals`（计数器与串口路径）和 `boot FV dependencies`（10 个内层卷）。前五项与其他独立主机检查分组并发，固件仍按原序分别构建。只需查看同一份 JSON 中各配置的 `details.audit.boot`、`serial_refs`、`usb`，不上传 FD。

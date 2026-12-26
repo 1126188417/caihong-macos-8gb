@@ -23,6 +23,8 @@ import round8
 import round9
 import mu_route
 import ram_review
+import lifetime_tests
+import initrd_replay
 import trace_test
 from profiles import CASES, PROBE, LOADER, flags, guard, validate
 from sources import PINS, STAGE, ROOT, simulation, stage_scripts, script, section
@@ -187,6 +189,8 @@ def batch(root):
         ("Mu FV candidate",lambda: mu_route.build(root,out/'mu-candidate',execute,True),"fetch"),
         ("stage records",lambda: trace_test.check(out,execute)),
         ("Windows parser",powershell),
+        ("v2 lifetimes",lambda: lifetime_tests.check(root,out),"historical DTB","shim"),
+        ("initrd consumers",lambda: initrd_replay.check(root,out,execute),"historical DTB","fetch"),
         ("RAM review",lambda: ram_review.check(root,results),"historical DTB","UFS rejection"),
         ("boot registration", lambda: round8.registration(root,execute), "fetch"),
         ("vendor synthetic", lambda: round8.vendor(execute)),

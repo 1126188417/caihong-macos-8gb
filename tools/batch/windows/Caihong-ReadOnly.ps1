@@ -18,10 +18,17 @@ function Field([string]$key,[string]$stdout,[string]$stderr) {
     Require ($fields -ccontains $key) 'unknown-key'
     $s=$stdout+"`n"+$stderr
     Require ($s -notmatch '(?im)FAILED|^\s*fastboot:\s*error|unknown variable|waiting for') 'query-error'
-    $rx='(?im)^\s*(?:\(bootloader\)\s*)?'+[regex]::Escape($key)+':\s*([^\r\n]+?)\s*$'
-    $values=[regex]::Matches($s,$rx)
+    # Never join a missing value to the next line, including across the stream boundary.
+    $rx='(?i)^[ \t]*(?:\(bootloader\)[ \t]*)?'+[regex]::Escape($key)+':[ \t]*(.*)$'
+    $values=@(foreach($line in ($s -split '\r\n|\r|\n')){
+        if($line -match $rx){
+            $value=$Matches[1].Trim()
+            Require ($value.Length -gt 0) 'missing-or-conflicting'
+            $value
+        }
+    })
     Require ($values.Count -eq 1) 'missing-or-conflicting'
-    return $values[0].Groups[1].Value.Trim()
+    return $values[0]
 }
 function CheckFields($v,[long]$bytes) {
     Require ($v.product -ceq 'pineapple') 'product'
@@ -109,6 +116,10 @@ if($SelfTest){
         MustFail {Field $k $line $line} 'missing-or-conflicting'
     }
     MustFail {Field 'product' '' 'FAILED'} 'query-error'
+    MustFail {Field 'product' '' "product:`r`npineapple"} 'missing-or-conflicting'
+    MustFail {Field 'product' 'product: pineapple' 'product:'} 'missing-or-conflicting'
+    MustFail {Field 'product' 'product: pineapple' 'product: other'} 'missing-or-conflicting'
+    MustFail {Identity "A fastboot`nB fastbootd"} 'ambiguous-device'
     MustFail {Field 'unlocked' '' ''} 'missing-or-conflicting'
     foreach($pair in @(@('product','other','product'),@('current-slot','a','slot'),@('is-userspace','yes','not-bootloader'),@('unlocked','no','locked-or-unknown'),@('max-download-size','-1','invalid-limit'))){
         $bad=$v.Clone();$bad[$pair[0]]=$pair[1];MustFail {CheckFields $bad 4096} $pair[2]

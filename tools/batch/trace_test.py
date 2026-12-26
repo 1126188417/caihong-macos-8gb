@@ -29,5 +29,21 @@ def check(out,execute):
     expect(changed,'sec','corrupt')
     expect(raw('timeout')+good,'bds','trailing')
     assert decode(good,0x1234)['hardware_verified'] is False
+    # A valid seven-record prefix cannot establish XNU or any off-device retention.
+    from receipt import assess
+    assert assess(good,0x1234,'xnu')['verdict']=='prefix-only'
+    assert assess(good,0x1234,'menu')['verdict']=='target-recorded'
+    assert assess(good,0x1234,'menu')['device_proof'] is False
+    assert assess(raw('timeout'),0x1234,'menu')['verdict']=='reported-timeout'
+    assert assess(raw('failed'),0x1234,'dxe')['verdict']=='reported-error'
+    assert assess(good+good,0x1234,'menu')['verdict']=='invalid-tail'
+    for cut in range(len(good)+1):
+        row=assess(good[:cut],0x1234,'xnu')
+        assert row['valid_records']==cut//n and row['verdict']!='target-recorded'
+    for pos in range(len(good)):
+        damaged=bytearray(good);damaged[pos]^=1
+        row=assess(damaged,0x1234,'menu')
+        assert row['valid_records']==pos//n and row['status']=='corrupt'
+
     return 'Host-only stage packets / reject stale, corrupt, gaps and truncation',dict(
         bytes_per_record=n,device_backend=False,physical_recovery=False)

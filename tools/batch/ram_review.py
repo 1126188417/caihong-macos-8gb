@@ -51,6 +51,8 @@ def audit(path):
         assert sha(shim)==report['shim_sha256'] and len(shim)==112 and shim[56:60]==b'ARMd'
         assert struct.unpack_from('<QQ',shim,8)==(0xa7100000,4194304+112)
         assert struct.unpack_from('<I',shim,4)[0]==0x1400000f
+        from lifetimes import archive_evidence
+        lifetimes={}
         out={}
         for meta in report['images']:
             name=meta['file'];raw=z.read(name);ver=meta['header_version']
@@ -70,14 +72,15 @@ def audit(path):
                 size,da=struct.unpack_from('<IQ',raw,1648)
                 assert page==4096 and rn==len(rd) and size==len(dt) and raw[rs+rn:rs+rn+size]==dt
                 assert overlap(ra,rn,da,size)==size and ra<=tags<ra+rn
+                lifetimes[name]=archive_evidence(k,ka,ra,da,raw,rd,dt,shim,fd)
                 row.update(declared_kernel=ka,initrd=ra,tags=tags,dtb=da,overlap_bytes=size,
                            reserved_intersection=overlap(ka,len(fd)+len(shim),0xa7500000,0x100000))
             else:
                 assert ver==4 and struct.unpack_from('<I',raw,12)[0]==len(rd)
                 row.update(vendor_dependency='UNKNOWN')
             out[name]=row
-        assert len(out)==4
-        return dict(files=out,shim_sha256=sha(shim),dtb_bytes=len(dt),dtb_sha256=sha(dt),
+        assert len(out)==4 and len(lifetimes)==2
+        return dict(v2_lifetimes=lifetimes,files=out,shim_sha256=sha(shim),dtb_bytes=len(dt),dtb_sha256=sha(dt),
                     menu=read_menu(rd),physical_placement='UNKNOWN',eligible=False)
 
 

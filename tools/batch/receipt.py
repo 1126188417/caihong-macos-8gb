@@ -35,10 +35,37 @@ def decode(raw,attempt):
     return result(state)
 
 
+def assess(raw,attempt,target):
+    """Report the contiguous prefix only. A target is not a claim of hardware origin."""
+    if target not in STAGES:
+        raise ValueError('unknown target')
+    row=decode(raw,attempt)
+    state=row['status']
+    count=STAGES.index(row['last'])+1 if row['last'] else 0
+    if state in ('timeout','error'):
+        verdict='reported-'+state
+    elif state=='silent':
+        verdict='no-evidence'
+    elif state not in ('complete','partial'):
+        verdict='invalid-tail' if count else 'invalid-input'
+    elif count>=STAGES.index(target)+1:
+        verdict='target-recorded'
+    else:
+        verdict='prefix-only'
+    return dict(**row,target=target,verdict=verdict,valid_records=count,device_proof=False)
+
+
 if __name__=='__main__':
-    if len(sys.argv)!=3:
-        raise SystemExit('receipt.py FILE EXPECTED_ATTEMPT_INTEGER')
+    if len(sys.argv) not in (3,4):
+        raise SystemExit('receipt.py FILE EXPECTED_ATTEMPT_INTEGER [TARGET_STAGE]')
     with open(sys.argv[1],'rb') as stream:
-        row=decode(stream.read(9*RECORD.size),int(sys.argv[2],0))
+        raw=stream.read(9*RECORD.size)
+    attempt=int(sys.argv[2],0)
+    if len(sys.argv)==4:
+        row=assess(raw,attempt,sys.argv[3])
+        ok=row['verdict']=='target-recorded'
+    else:  # preserve R10 CLI and distinguish its "complete" from reaching XNU
+        row=decode(raw,attempt)
+        ok=row['status']=='complete'
     print(json.dumps(row))
-    sys.exit(0 if row['status']=='complete' else 1)
+    sys.exit(0 if ok else 1)

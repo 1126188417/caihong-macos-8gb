@@ -192,6 +192,19 @@ def batch(root):
         assert report["control_bytes_before_hook"] == 32848
         return f"Original stopped before store 2054 / {ok} copies / {len(report['cases'])-ok} zero-write refusals",report
 
+    def entry13(mode):
+        report = json.loads(execute([str(root/'env/bin/python'), '-I', '-B',
+            str(ROOT/'tools/batch/entry13.py'), mode, str(root/'stage.dtb'),
+            str(root/'v18/probe.bin')], capture=True, timeout=60))
+        return f"{len(report['cases'])} host cases / no device", report
+
+    def copy_fixtures():
+        script_path = ROOT/'tools/batch/windows/Verify-Copies.ps1'
+        result = execute(['pwsh','-NoProfile','-NonInteractive','-File',str(script_path),
+                          '-SelfTest'], capture=True, timeout=40)
+        assert 'PASS copy fixtures 1 positive 5 negative' in result
+        return '1 positive / 5 negative / synthetic ZIPs', dict(owner_files=False, recovery=False)
+
     def powershell():
         probe = ROOT/'tools/batch/windows/Caihong-ReadOnly.ps1'
         result = execute(['pwsh','-NoLogo','-NoProfile','-NonInteractive','-File',str(probe),
@@ -204,6 +217,9 @@ def batch(root):
         ("Mu FV candidate",lambda: mu_route.build(root,out/'mu-candidate',execute,True),"fetch"),
         ("stage records",lambda: trace_test.check(out,execute)),
         ("Windows parser",powershell),
+        ("copy fixtures",copy_fixtures),
+        ("entry sources",lambda: entry13("inputs"),"Unicorn","historical DTB"),
+        ("return marker",lambda: entry13("replay"),"v18","historical DTB"),
         ("shim guard", shim_diff,"Unicorn","historical DTB","shim"),
         ("v2 lifetimes",lambda: lifetime_tests.check(root,out),"historical DTB","shim"),
         ("initrd consumers",lambda: initrd_replay.check(root,out,execute),"historical DTB","fetch"),

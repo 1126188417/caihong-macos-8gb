@@ -2,6 +2,10 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 事件不再送达
+
+[第七轮](round7-results.md)增加 silent timer、reset evidence、handoff limits、menu-poll、boot components 五项。旧的 USB inventory 与 protocol inventory 分别保留前八组、前九组范围。主机启动项和 vendor 备份测试单独运行，不计入 Actions 总数。
+
 ## 菜单定时器与黑屏证据
 
 [第六轮](round6-results.md)保留第五轮检查，新增 `timer faults`、`USB dependencies`、`frame bounds`、`menu-guard`、`protocol inventory`。原 `USB inventory` 仍只看前八组。不要把原模拟器主动返回的等待错误当作修复证明；严格负对照必须在未启动的定时器进入等待时以 86 退出，候选不得走到这里。
@@ -79,6 +83,7 @@ alpha PASS 4 MiB / 14 SEC / e1aa0b3065bf
 | early-gop | 基于 reset，在 SimpleFb 注册后尝试画中央色块 | 驱动摘要和绘图条件 |
 | menu-marker | 基于 early-gop，图形菜单初绘后尝试画左上角色块 | 菜单应用摘要和对照模块一致性 |
 | menu-guard | 基于 menu-marker，定时器错误不再选择菜单动作 | 两处调用者、应用 PE、完整 APRIORI、三个对照 PE |
+| menu-poll | 基于 menu-guard，改用有限次数的事件检查 | 每次等待预算、按键、超时退出、控制模块一致性 |
 
 前六个是有依赖关系的对照组。watch 同时改变了协议代码和两个开关，需要结合日志判断。各组从固定源码生成，输出目录分开。**编译成功不代表看门狗运行、显示点亮或 DXE 已进入。**
 

@@ -22,6 +22,7 @@
 | [菜单前显示检查](docs/early-gop.md) | [第四轮 33 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51877807068)，核对历史 DTB 和 Arch 回执，新增第七份 early-gop 离线固件 | 尚未实机显示三色标记，不能判定启动扫描参数和黑屏原因 |
 | [菜单标记与 USB 检查](docs/menu-marker.md) | [第五轮 37 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51891154150)，8 份固件，96 个菜单模拟场景，6 个图形协议注册场景 | 真机显示、复位来源与 USB 通信仍待验证 |
 | [菜单故障与黑屏证据](docs/round6-results.md) | [第六轮 42 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51894181264)，前八组 FD 摘要与第五轮相同；第九组在定时器报错时不执行菜单动作，54 个严格模拟场景通过 | 静默停计时仍可能阻塞；未确认 USB 提供者或早期实际行距，保持离线 |
+| [静默定时器与启动路径](docs/round7-results.md) | [第七轮 47 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51895684976)，10 组离线固件，新增 54 个模拟场景。另在本地核对 8 条启动项登记路径及合成备份 | 无法防止底层计数器停滞。未证明真机已进入菜单，保持 Arch |
 
 ## 一次检查多个组合
 

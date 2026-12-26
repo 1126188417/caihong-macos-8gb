@@ -12,7 +12,7 @@ concurrency:
 jobs:
   xnu:
     if: github.repository == '1126188417/caihong-macos-8gb' && (github.ref == 'refs/heads/ci/caihong-batch' || github.ref == 'refs/heads/main')
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 90
     outputs:
       receipt: ${{ steps.probe.outputs.receipt }}
@@ -27,6 +27,8 @@ jobs:
           persist-credentials: false
       - name: Verify H3 and fetch its pinned sources
         run: |
+          test "$(uname -m)" = arm64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
           python3 -IB tools/r16/prepare.py steps
           bash -eo pipefail "$RUNNER_TEMP/r16/0.sh"
       - name: Prepare macOS

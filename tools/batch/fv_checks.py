@@ -28,4 +28,12 @@ def inspect_stage(inner, sec, source, expect_probe, sections, only, pe64, sha):
         actual[name]={"index":order.index(key),"pe_sha256":sha(pe)}
     indices = [v["index"] for v in actual.values()]
     assert indices==sorted(indices), "unexpected APRIORI order"
-    return dict(ddr_ranges=len(entries),apriori=actual,dispatch_observed=False)
+    app="9b665204-a133-47a2-9396-9e2b370a4e25"
+    menu=pe64(only((b for t,b,h in sections(inner[app][1]) if t==16), "UniXNU"))
+    # Search the decompressed inner FV files, not the Android input. A GUID
+    # reference alone does not prove protocol publication or cable operation.
+    protocol=uuid.UUID("d9d9ce48-44b8-4f49-8e3e-2a3b927dc6c1").bytes_le
+    usb=dict(export_driver="f86fd647-df69-478a-a487-f8460245a673" in inner,
+             guid_files=sum(protocol in data for kind,data in inner.values()))
+    return dict(ddr_ranges=len(entries),apriori=actual,dispatch_observed=False,
+                menu_pe=sha(menu),usb=usb)

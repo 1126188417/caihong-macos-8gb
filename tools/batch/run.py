@@ -12,6 +12,7 @@ from pathlib import Path
 import diagnostics as diag
 import combined
 import early
+import menu_probe
 from profiles import CASES, PROBE, LOADER, flags, guard, validate
 from sources import PINS, STAGE, ROOT, simulation, stage_scripts, script, section
 
@@ -145,6 +146,9 @@ def batch(root):
     run_step("GOP mock", lambda: early.check_mark(root,execute))
     run_step("menu path", lambda: early.reach(ws), "bounded")
 
+    run_step("GOP registration", lambda: menu_probe.registration(ws,execute), "overlay")
+    run_step("menu simulation", lambda: menu_probe.simulate(root/menu_probe.LIB,out,execute), "fetch")
+
     def build(name, values):
         opts = flags(values)
         manifest = {"FD_BASE":"0xa7100000", "FD_SIZE":"0x400000", "FD_BLOCKS":1024,
@@ -190,6 +194,12 @@ def batch(root):
 
     run_step("early-gop", lambda: early.build_mark(ws,build,CASES["reset"],results["reset"]),
              "reset","GOP mock","menu path")
+
+
+    run_step("menu-marker", lambda: menu_probe.new_build(ws,build,CASES["reset"],results["early-gop"]),
+             "early-gop","menu simulation","GOP registration")
+    names=[*CASES,"early-gop","menu-marker"]
+    run_step("USB inventory", lambda: menu_probe.usb(results,names), *names)
 
 
 if __name__ == "__main__":

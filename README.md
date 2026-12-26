@@ -29,6 +29,7 @@
 | [第十一轮 · v2 写序和回执边界](docs/round11-results.md) | [63 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51927007259)。区分文件偏移、声明地址和实际落点；回放 initrd 双驱动，检验回执截断、错号和 Windows 空字段 | 条件模型显示可能覆盖活指令或树头，非真机结论。未取得原始 GPT 和分区摘要；不试启 |
 | [第十二轮 · BootShim 复制前检查](docs/round12-results.md) | [64 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51972205255)。原版在模拟器钩子处截停，候选按输入拒绝或只复制合成数据 | 没有标准启动入口或实机日志通道。未证明真实落点，未修复已发布的旧镜像 |
 | [第十三轮 · 入口、回执和副本](docs/round13-results.md) | [67 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51973872427)。22 个入口场景、7 个 V18 回放、6 个 PowerShell 副本场景 | 未证明实机内存归属、硬挂日志、Windows 私人副本及故障恢复 |
+| [第十四轮 · 固件复制与 H3 容量](docs/round14-results.md) | [71 项通过](https://github.com/1126188417/caihong-macos-8gb/actions/runs/51974945615)。10 份新 FD 在模拟器内复制，141 个主机退出位置复核 | **NO-GO**。旧 16 MiB 路径装不下 H3 压缩卷。未执行固件和内核，未验证黑屏日志和恢复 |
 
 ## 一次检查多个组合
 

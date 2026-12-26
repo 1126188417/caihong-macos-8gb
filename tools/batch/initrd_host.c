@@ -47,28 +47,41 @@ typedef uint64_t UINT64, EFI_LBA, EFI_HOB_GUID_TYPE;
 typedef int32_t INT32;
 typedef size_t UINTN;
 typedef void *EFI_HANDLE;
-typedef int EFI_SYSTEM_TABLE,EFI_STATUS,EFI_BLOCK_IO_PROTOCOL,EFI_DECOMPRESS_PROTOCOL;
+typedef int EFI_SYSTEM_TABLE,EFI_STATUS,EFI_BLOCK_IO_PROTOCOL;
+#ifdef PACKED_HOST
+#include "packed_codec.h"
+#else
+typedef int EFI_DECOMPRESS_PROTOCOL;
+#endif
 typedef struct {UINTN Address,Length;} EFI_MEMORY_REGION_DESCRIPTOR;
 typedef struct {int MediaId,RemovableMedia,MediaPresent,LogicalPartition,ReadOnly,WriteCaching,BlockSize,IoAlign; EFI_LBA LastBlock;} EFI_BLOCK_IO_MEDIA;
 enum {EFI_SUCCESS,EFI_COMPROMISED_DATA,EFI_NOT_FOUND,EFI_INVALID_PARAMETER,EFI_BAD_BUFFER_SIZE,EFI_MEDIA_CHANGED,EFI_WRITE_PROTECTED,EFI_OUT_OF_RESOURCES};
 static UINT64 hob;
 static UINT8 *mem;
 static int published;
+static UINTN region_length=RD+512;
 static UINT32 ReadUnaligned32(const void *p){UINT32 x;memcpy(&x,p,4);return x;}
 static UINT64 ReadUnaligned64(const void *p){UINT64 x;memcpy(&x,p,8);return x;}
 static void WriteUnaligned64(void *p,UINT64 x){memcpy(p,&x,8);}
 static void *AllocateCopyPool(UINTN n,const void *p){void *q=malloc(n);assert(q);return memcpy(q,p,n);}
 static int LocateMemoryRegionByName(const char *s,EFI_MEMORY_REGION_DESCRIPTOR *v){
-  assert(!strcmp(s,"Kernel"));v->Address=(UINTN)mem;v->Length=RD+512;return 0;
+  assert(!strcmp(s,"Kernel"));v->Address=(UINTN)mem;v->Length=region_length;return 0;
 }
 static int install(void **h,...){assert(!*h);published++;return 0;}
+#ifndef PACKED_HOST
 static int locate(void *g,void *r,void **p){return EFI_NOT_FOUND;}
+#endif
 static struct {__typeof__(&install) InstallMultipleProtocolInterfaces;__typeof__(&locate) LocateProtocol;}
    bs={install,locate},*gBS=&bs;
 static int gEfiDecompressProtocolGuid,gEfiDevicePathProtocolGuid,gEfiBlockIoProtocolGuid,mDevicePath,mBlockIo;
+#ifndef PACKED_HOST
 static int ReadPackedChunk(UINT32 index){abort();} // no real decompressor or kernel
+#endif
 #include "pad.inc"
 #include "shared.inc"
+#ifdef PACKED_HOST
+#include "packed_checks.h"
+#else
 static void exercise(UINT8 *tree,int pad_expected,int installed){
   published=0;hob=(UINTN)tree;
   assert(PadInitrdEntry(NULL,NULL)==pad_expected);
@@ -114,3 +127,4 @@ int main(int argc,char **argv){
   free(mem);free(base);free(tree);
   puts("raw initrd: independent=1 tree-last=1 media-last=0 prefix-preserved=1");
 }
+#endif

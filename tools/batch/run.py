@@ -18,6 +18,7 @@ import early
 import menu_probe
 import evidence
 import menu_guard
+import round15
 import round14
 import round7
 import round8
@@ -216,6 +217,8 @@ def batch(root):
     parallel([
         ("Mu FV original",lambda: mu_route.build(root,out/'mu-original',execute,False),"fetch"),
         ("Mu FV candidate",lambda: mu_route.build(root,out/'mu-candidate',execute,True),"fetch"),
+        ("packed reader",lambda: round15.packed(root,out,execute),"historical DTB","tools"),
+        ("H3 rebuild inputs",lambda: round15.h3(root),"fetch"),
         ("stage records",lambda: trace_test.check(out,execute)),
         ("Windows parser",powershell),
         ("copy fixtures",copy_fixtures),
@@ -321,6 +324,8 @@ def batch(root):
         ("exit records",lambda: round14.observe(out),"stage records"),
         ("H3 capacity",lambda: round14.layout(results,ten),"handoff limits",*ten),
     ])
+    run_step("packed lifetimes",lambda: round15.lifetime(results),"packed reader","H3 capacity")
+    run_step("early log inputs",lambda: round15.diagnostics(ws),"interactive")
     run_step("trial decision",lambda: round14.decision(results))
 
 

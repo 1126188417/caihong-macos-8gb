@@ -18,6 +18,7 @@ import early
 import menu_probe
 import evidence
 import menu_guard
+import round7
 from profiles import CASES, PROBE, LOADER, flags, guard, validate
 from sources import PINS, STAGE, ROOT, simulation, stage_scripts, script, section
 
@@ -172,6 +173,9 @@ def batch(root):
     parallel([
         ("GOP registration", lambda: menu_probe.registration(ws,execute), "overlay"),
         ("menu simulation", lambda: menu_probe.simulate(root/menu_probe.LIB,out,execute), "fetch"),
+        ("silent timer", lambda: round7.simulate(root/menu_probe.LIB,out/"poll",execute), "fetch"),
+        ("reset evidence", lambda: round7.signals(ws,root/menu_probe.LIB), "overlay"),
+        ("handoff limits", lambda: round7.limits(results), "generated ADT","UFS rejection"),
         ("timer faults", lambda: menu_guard.check(root/menu_probe.LIB,out/"strict",execute), "fetch"),
         ("USB dependencies", lambda: evidence.dependencies(ws), "overlay"),
         ("frame bounds", lambda: evidence.display(root), "overlay"),
@@ -237,6 +241,10 @@ def batch(root):
     run_step("menu-guard", lambda: menu_guard.build_guarded(ws,build,CASES["reset"],results["menu-marker"]),
              "menu-marker", "timer faults")
     all_names = [*names, "menu-guard"]
+    run_step("menu-poll", lambda: menu_guard.build_guarded(ws,build,CASES["reset"],
+             results["menu-guard"],round7.polling,"menu-poll"), "menu-guard","silent timer")
+    run_step("boot components",lambda: round7.chain(results,all_names+["menu-poll"]),
+             *all_names,"menu-poll")
     run_step("protocol inventory", lambda: evidence.inventory(results,all_names),
              "USB dependencies", *all_names)
 

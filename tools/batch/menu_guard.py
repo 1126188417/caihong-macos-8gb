@@ -91,15 +91,15 @@ static int tools_guard(UNIXNU_CONFIG Tools,UINTN Selected){
         cases=54, upstream_wait_trap=86, hardware=False, real_time=False)
 
 
-def build_guarded(ws, build, reset, previous):
+def build_guarded(ws, build, reset, previous, transform=candidate, profile="menu-guard"):
     lib = ws.parent / LIB
-    edits = {lib / name: text for name, text in candidate(lib).items()}
+    edits = {lib / name: text for name, text in transform(lib).items()}
     edits[ws / FB] = mark_source((ws / FB).read_bytes())
     with ExitStack() as stack:
         for path, text in edits.items():
             stack.callback(path.write_bytes, path.read_bytes())
             path.write_text(text)
-        _, data = build("menu-guard", reset)
+        _, data = build(profile, reset)
     ref, cur = previous["details"]["audit"], data["audit"]
     assert ref["apriori"] == cur["apriori"], "timer/probe/SimpleFb drift"
     assert ref["apriori_sha256"] == cur["apriori_sha256"], "full APRIORI drift"

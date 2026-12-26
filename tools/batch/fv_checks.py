@@ -39,5 +39,11 @@ def inspect_stage(inner, sec, source, expect_probe, sections, only, pe64, sha):
              menu_plugin="8d4e7f50-3a2c-4c9a-9e1b-50c4c8472d41" in inner,
              export_driver="f86fd647-df69-478a-a487-f8460245a673" in inner,
              guid_files=sum(protocol in data for kind,data in inner.values()))
-    return dict(ddr_ranges=len(entries),apriori=actual,apriori_sha256=sha(raw),dispatch_observed=False,
+    core = only((data for kind,data in inner.values() if kind==5), "DXE Core")
+    def digest(data):
+        return sha(pe64(only((b for t,b,h in sections(data) if t==16), "PE")))
+    chain=dict(sec=sha(sec), core=digest(core), dispatch_observed=False,
+               initrd=digest(inner["8f2aebe1-2dab-438b-a631-7bab1ed6f405"][1]),
+               darwin=digest(inner["1b64af87-8415-4b57-9b16-680d70913b9f"][1]))
+    return dict(chain=chain,ddr_ranges=len(entries),apriori=actual,apriori_sha256=sha(raw),dispatch_observed=False,
                 menu_pe=sha(menu),usb=usb)

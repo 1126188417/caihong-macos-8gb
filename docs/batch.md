@@ -2,6 +2,10 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 第十五轮 · 压缩块读取
+
+[第十五轮报告](round15-results.md) 对应 packed reader、H3 rebuild inputs、packed lifetimes 和 early log inputs。合成卷只在运行器临时目录和主机内存中使用。未构建 XNU。
+
 ## 第十四轮 · 实际 FD 字节与容量
 
 [第十四轮报告](round14-results.md) 对应 FD bridge、exit records、H3 capacity 和 trial decision。最后一项检测预期的 NO-GO，绿色状态不授权试启。只有 JSON 报告上传。

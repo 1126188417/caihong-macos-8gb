@@ -3,7 +3,13 @@ name: Caihong 8GB - combined offline checks
   workflow_dispatch:
   push:
     branches: [ci/caihong-batch]
-    paths: ['tools/batch/**', '.github/workflows/caihong-batch.yml']
+    paths:
+      - 'tools/batch/**'
+      - '.github/workflows/caihong-batch.yml'
+      - 'tests/check_registration.py'
+      - 'tests/registration_host.c'
+      - 'tests/check_vendor_display.py'
+      - 'tools/vendor_display.py'
 permissions:
   contents: read
 concurrency:
@@ -22,7 +28,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends device-tree-compiler build-essential uuid-dev acpica-tools nasm patch \
             clang-18 lld-18 llvm-18 llvm-18-tools python3-yaml python3-packaging python3-setuptools python3-venv
-      - name: ARM64 simulations, DTB, bounded loader and ten UEFI builds
+      - name: ARM64, synthetic vendor DT, BDS, bounded loader and ten UEFI builds
         run: /usr/bin/python3 -B tools/batch/run.py
       - name: Retain only the JSON report
         if: always()

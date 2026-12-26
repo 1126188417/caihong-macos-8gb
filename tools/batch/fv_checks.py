@@ -45,5 +45,88 @@ def inspect_stage(inner, sec, source, expect_probe, sections, only, pe64, sha):
     chain=dict(sec=sha(sec), core=digest(core), dispatch_observed=False,
                initrd=digest(inner["8f2aebe1-2dab-438b-a631-7bab1ed6f405"][1]),
                darwin=digest(inner["1b64af87-8415-4b57-9b16-680d70913b9f"][1]))
-    return dict(chain=chain,ddr_ranges=len(entries),apriori=actual,apriori_sha256=sha(raw),dispatch_observed=False,
+    boot = {}
+    for name, guid in BOOT_FILES.items():
+        if guid not in inner:
+            continue  # report missing role in the independent batch check
+        kind, data = inner[guid]
+        parts = list(sections(data))
+        image = pe64(only((b for t,b,h in parts if t == 16), name))
+        assert order.count(guid) <= 1, name
+        boot[name] = dict(kind=kind, pe=sha(image),
+                          index=order.index(guid) if guid in order else None,
+                          depex=[depex(b) for t,b,h in parts if t == 0x13])
+        if name == 'registrar':
+            boot[name]['app_ref'] = uuid.UUID(app).bytes_le in image
+    serial = uuid.UUID('bb25cf6f-f1d4-11d2-9a0c-0090273fc1fd').bytes_le
+    serial_hits = sorted(k for k, (_,data) in inner.items() if serial in data)
+    return dict(boot=boot,serial_refs=serial_hits,chain=chain,ddr_ranges=len(entries),
+                apriori=actual,apriori_sha256=sha(raw),dispatch_observed=False,
                 menu_pe=sha(menu),usb=usb)
+
+BOOT_FILES = {
+    "registrar": "29b950cf-586d-49ea-9d71-f88645ccdaf6",
+    "application": "9b665204-a133-47a2-9396-9e2b370a4e25",
+    "bds": "6d33944a-ec75-4855-a54d-809c75241f6c",
+    "variables": "cbd2e4d5-7068-4ff5-b462-9822b4ad8d60",
+}
+ARCH = {
+    "1e5668e2-8481-11d4-bcf1-0080c73c8881": "Variable",
+    "6441f818-6362-4e44-b570-7dba31dd2453": "VariableWrite",
+}
+
+
+def depex(data):
+    """Decode the PI boolean DXE_DEPEX subset used here, not BEFORE/AFTER/SOR."""
+    ops = {3: 'AND', 4: 'OR', 5: 'NOT', 6: 'TRUE', 7: 'FALSE'}
+    pos = depth = 0
+    tokens = []
+    while pos < len(data):
+        op = data[pos]
+        pos += 1
+        if op == 8 and depth == 1 and pos == len(data):
+            return tokens
+        if op == 2:
+            key = str(uuid.UUID(bytes_le=data[pos:pos+16]))
+            pos += 16
+            tokens.append(ARCH.get(key, key))
+            depth += 1
+        elif op in ops:
+            used = 2 if op in (3, 4) else int(op == 5)
+            if depth < used:
+                raise ValueError('DEPEX stack underflow')
+            depth += 1 - used
+            tokens.append(ops[op])
+        else:
+            raise ValueError('unexpected DXE_DEPEX or invalid END')
+    raise ValueError('missing DEPEX END')
+
+
+def requires_pair(tokens):
+    # Truth table bits: neither, read only, write only, both.
+    masks = {'Variable': 0b1010, 'VariableWrite': 0b1100, 'TRUE': 15, 'FALSE': 0}
+    stack = []
+    for op in tokens:
+        if op in masks:
+            stack.append(masks[op])
+        elif op == 'NOT':
+            stack[-1] ^= 15
+        elif op in ('AND', 'OR'):
+            a, b = stack.pop(), stack.pop()
+            stack.append(a & b if op == 'AND' else a | b)
+        else:
+            return False
+    return stack == [0b1000] and {'Variable', 'VariableWrite'} <= set(tokens)
+
+
+def validate_boot(rows, menu_pe):
+    assert rows.keys() == BOOT_FILES.keys(), 'missing boot module: ' + str(BOOT_FILES.keys()-rows.keys())
+    for role, row in rows.items():
+        assert row['kind'] == (9 if role == 'application' else 7), role
+        assert len(row['depex']) <= 1, role
+    app, reg = rows['application'], rows['registrar']
+    assert app['pe'] == menu_pe and not app['depex'] and app['index'] is None
+    assert reg['app_ref'] and reg['index'] is None, 'registrar FV target or dispatch mode'
+    assert len(reg['depex']) == 1 and requires_pair(reg['depex'][0]), reg['depex']
+    vi, bi = rows['variables']['index'], rows['bds']['index']
+    assert vi is not None and bi is not None and vi < bi, 'APRIORI variables/BDS'

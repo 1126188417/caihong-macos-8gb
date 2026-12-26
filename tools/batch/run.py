@@ -20,6 +20,7 @@ import evidence
 import menu_guard
 import round7
 import round8
+import round9
 from profiles import CASES, PROBE, LOADER, flags, guard, validate
 from sources import PINS, STAGE, ROOT, simulation, stage_scripts, script, section
 
@@ -174,6 +175,7 @@ def batch(root):
     parallel([
         ("boot registration", lambda: round8.registration(root,execute), "fetch"),
         ("vendor synthetic", lambda: round8.vendor(execute)),
+        ("boot route host", lambda: round9.prepare(root,out/"route",execute), "fetch"),
         ("BDS host", lambda: round8.bds(root,out/"bds",execute), "fetch"),
         ("boot sources", lambda: round8.sources(root), "overlay"),
         ("pre-menu signals", lambda: round8.signals(ws), "overlay"),
@@ -253,6 +255,8 @@ def batch(root):
              *all_names,"menu-poll")
     ten = all_names + ["menu-poll"]
     run_step("boot FV dependencies", lambda: round8.inventory(results,ten), *ten)
+    run_step("FV to LoadImage", lambda: round9.verify(results,ten), "boot route host",
+             "boot FV dependencies", *ten)
     run_step("protocol inventory", lambda: evidence.inventory(results,all_names),
              "USB dependencies", *all_names)
 

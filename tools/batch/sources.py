@@ -60,7 +60,7 @@ def stage_scripts():
     inspect = section(body, 'import gzip, hashlib, json, lzma,', "dtb = (out_dir /")
     marker = "    return {'fd_sha256': sha(image)"
     assert inspect.count(marker) == 1
-    inspect = inspect.replace(marker, "    extra = inspect_stage(inner,sec,src_mem,expect_probe_reset,sections,only,pe64,sha)\n" +
+    inspect = inspect.replace(marker, "    extra = inspect_stage(inner,sec,src_mem,expect_probe_reset,sections,only,pe64,sha,out_dir)\n" +
                               marker.replace("return {", "return {**extra, "))
     inspect += "\n" + Path(__file__).with_name("fv_checks.py").read_text()
     inspect += """

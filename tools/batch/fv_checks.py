@@ -1,10 +1,12 @@
 """Extra checks run inside the isolated FV reader against actual compiled files."""
+import hashlib
 import re
+import subprocess
 import struct
 import uuid
 
 
-def inspect_stage(inner, sec, source, expect_probe, sections, only, pe64, sha):
+def inspect_stage(inner, sec, source, expect_probe, sections, only, pe64, sha, out_dir):
     entries = re.findall(r'"(\w+)"\s*,\s*(0x\w+),\s*(0x\w+)',
                          source.split("// Other Memory Regions")[0])
     assert len(entries) == 50, "Stage 1 DDR count"
@@ -65,7 +67,8 @@ def inspect_stage(inner, sec, source, expect_probe, sections, only, pe64, sha):
         providers[role] = dict(index=order.index(key), pe=digest(data))
     serial = uuid.UUID('bb25cf6f-f1d4-11d2-9a0c-0090273fc1fd').bytes_le
     serial_hits = sorted(k for k, (_,data) in inner.items() if serial in data)
-    return dict(boot=boot,providers=providers,serial_refs=serial_hits,chain=chain,ddr_ranges=len(entries),
+    return dict(route=replay_menu(out_dir, menu), boot=boot,providers=providers,
+                serial_refs=serial_hits,chain=chain,ddr_ranges=len(entries),
                 apriori=actual,apriori_sha256=sha(raw),dispatch_observed=False,
                 menu_pe=sha(menu),usb=usb)
 
@@ -158,3 +161,22 @@ def validate_boot(rows, menu_pe):
     assert conjunction(rows['bds']['depex'], BDS_DEPS), rows['bds']['depex']
     vi, bi = rows['variables']['index'], rows['bds']['index']
     assert vi is not None and bi is not None and vi < bi, 'APRIORI variables/BDS'
+
+
+def replay_menu(folder, menu):
+    # Keep each existing FV audit independent. Only the route gate consumes this record.
+    try:
+        proc = subprocess.run([str(folder/'route/route-host'),'--pipe'], input=menu,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return dict(error=type(exc).__name__)
+    if proc.returncode:
+        return dict(error='route-host', code=proc.returncode)
+    captured = proc.stdout[:len(menu)]
+    if captured != menu:
+        return dict(error='LoadImage buffer differs from FV PE')
+    labels = proc.stdout[len(menu):].splitlines()
+    if not labels or any(not re.fullmatch(rb'[a-z-]{1,32}', item) for item in labels):
+        return dict(error='unexpected route output')
+    return dict(request_sha256=hashlib.sha256(captured).hexdigest(), bytes=len(captured),
+                cases=[item.decode('ascii') for item in labels], image_started=False)

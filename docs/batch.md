@@ -2,6 +2,10 @@
 
 [打开 Actions](https://github.com/1126188417/caihong-macos-8gb/actions/workflows/caihong-batch.yml) → **Run workflow** → 选择 `main` → **Run workflow**。运行开始后可以关闭网页，平板可休眠。结束后先看 Summary，追查细节时下载 `caihong-offline-report` 中的 `batch-report.json`，留存 14 天。不要把私人镜像或备份作为输入。
 
+## 第十八轮 · 探针对照
+
+[第十八轮报告](round18-results.md) 对应 low intervals、probe contrast 和 UEFI trial review。复用 Linux 批次，未重编 XNU。通过只表示测试与预期一致。
+
 ## 第十七轮 · 段表和输入使用时段
 
 [第十七轮报告](round17-results.md) 复用下方 macOS 工作流，名称已更新为 R17。Linux 新增 input lifetime，核对加载顺序及 LocateInputs。历史 R16 输出标签仍用于驱动回读步骤。

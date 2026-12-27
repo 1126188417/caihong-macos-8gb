@@ -15,6 +15,9 @@ def steps():
     for i,step in enumerate(h.split('      - name: ')[1:6]):
         body=textwrap.dedent(step.split('        run: |\n',1)[1])
         if i==4:
+            sys.path.insert(0,str(Path(__file__).resolve().parent))
+            from segments import instrument
+            body=instrument(body)
             target='    count=h3_chunks(packed,image,ramdisk,where)'
             assert body.count(target)==1
             body=body.replace(target,target+"""
@@ -22,7 +25,7 @@ def steps():
     subprocess.run([sys.executable,'-IB',reader,packed,image,output,where,digest],check=True,timeout=300)
     require(h3_sha(kernel)==digest,'kernel changed during R16')
 """)
-            body=body.replace("return f'HOST-ONLY packed=","return f'R16-driver=match packed=")
+            body=body.replace("return f'HOST-ONLY packed=","return f'R17-segments=match driver=match packed=")
         assert not '${{' in body
         p=out/f'{i}.sh'
         p.write_text(body)

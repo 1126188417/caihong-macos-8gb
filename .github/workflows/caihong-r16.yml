@@ -1,4 +1,4 @@
-name: Caihong R16 host XNU and packed driver
+name: Caihong R17 host XNU segments and packed driver
 on:
   workflow_dispatch:
   push:
@@ -47,6 +47,6 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
-    name: R16 ${{ needs.xnu.result }} ${{ needs.xnu.outputs.receipt || 'NO-RECEIPT' }}
+    name: R17 ${{ needs.xnu.result }} ${{ needs.xnu.outputs.receipt || 'NO-RECEIPT' }}
     steps:
       - run: echo "Host only. No device image exported."

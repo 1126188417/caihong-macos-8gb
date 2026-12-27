@@ -18,6 +18,7 @@ import early
 import menu_probe
 import evidence
 import menu_guard
+import round18
 import round17
 import round16
 import round15
@@ -222,6 +223,8 @@ def batch(root):
         ("packed reader",lambda: round15.packed(root,out,execute),"historical DTB","tools"),
         ("H3 rebuild inputs",lambda: round15.h3(root),"fetch"),
         ("stage records",lambda: trace_test.check(out,execute)),
+        ("low intervals",round18.geometry),
+        ("probe contrast",lambda: round18.run(root,execute),"v15","v16","v18","historical DTB"),
         ("Windows parser",powershell),
         ("copy fixtures",copy_fixtures),
         ("entry sources",lambda: entry13("inputs"),"Unicorn","historical DTB"),
@@ -332,6 +335,9 @@ def batch(root):
     run_step("packed lifetimes",lambda: round15.lifetime(results),"packed reader","H3 capacity")
     run_step("early log inputs",lambda: round15.diagnostics(ws),"interactive")
     run_step("trial decision",lambda: round14.decision(results))
+    run_step("UEFI trial review",lambda: round18.review(results),"trial decision","copy fixtures",
+             "Windows parser","USB snapshot","early log inputs","exit records","input lifetime",
+             "low intervals","probe contrast")
 
 
 if __name__ == "__main__":
